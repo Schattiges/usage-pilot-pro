@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The engine the suite was last verified with. It needs no sign-in for these commands.
+  CLAUDE_CODE_VERSION: 2.1.341
+
+jobs:
+  checks:
+    name: Validate and test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    env:
+      CLAUDE_CONFIG_DIR: ${{ runner.temp }}/claude-config
+      DISABLE_AUTOUPDATER: 1
+      DISABLE_TELEMETRY: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install the engine
+        run: npm install --global @anthropic-ai/claude-code@${{ env.CLAUDE_CODE_VERSION }}
+      - name: The published plugins match the source
+        run: node scripts/make-plugins.mjs --check
+      - name: The manifest, the plugins and the changelog agree on the version
+        run: node scripts/release-notes.mjs --check
+      - name: Validate the source
+        run: claude plugin validate .
+      - name: Validate Usage Pilot Pro
+        run: claude plugin validate plugins/usage-pilot-pro
+      - name: Validate Usage Pilot Lite
+        run: claude plugin validate plugins/usage-pilot-lite
+      - name: Native tests
+        run: claude plugin test .

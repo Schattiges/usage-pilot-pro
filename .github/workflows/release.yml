@@ -1,0 +1,48 @@
+name: Release
+
+# Push a tag v<version> that matches the manifest. The checks run first; then a
+# GitHub release is made with the changelog's section as its notes, and the
+# channel branches move: `beta` to every release, `stable` only to a version
+# without a pre-release suffix.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: The tag is the manifest's version
+        run: node scripts/release-notes.mjs --check --tag "$GITHUB_REF_NAME"
+      - name: Write the notes
+        run: node scripts/release-notes.mjs > "$RUNNER_TEMP/notes.md"
+      - name: Make the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          channel=$(node scripts/release-notes.mjs --channel)
+          flags=""
+          if [ "$channel" = "beta" ]; then flags="--prerelease"; fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" $flags
+      - name: Move the channel branches
+        run: |
+          channel=$(node scripts/release-notes.mjs --channel)
+          git push origin "$GITHUB_SHA:refs/heads/beta"
+          if [ "$channel" = "stable" ]; then git push origin "$GITHUB_SHA:refs/heads/stable"; fi

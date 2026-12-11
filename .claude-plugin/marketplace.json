@@ -1,0 +1,19 @@
+{
+  "name": "usage-pilot-pro",
+  "owner": {
+    "name": "Schattiges"
+  },
+  "description": "Usage Pilot Pro and Usage Pilot Lite: use Claude more efficiently.",
+  "plugins": [
+    {
+      "name": "usage-pilot-pro",
+      "source": "./plugins/usage-pilot-pro",
+      "description": "The full edition, for strong computers: everything in Lite plus insights, over seventy local reports, routing, a request and tool log, backups, profiles and diagnostics."
+    },
+    {
+      "name": "usage-pilot-lite",
+      "source": "./plugins/usage-pilot-lite",
+      "description": "The small edition, for weak laptops: live limits and cache timer, cost per reply, usage per device, token and cost stats, keep-warm, preflight, handoff."
+    }
+  ]
+}

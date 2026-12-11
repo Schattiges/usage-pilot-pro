@@ -1,0 +1,505 @@
+{
+  "name": "usage-pro",
+  "version": "2.0.0-alpha.1",
+  "description": "The development build of Usage Pilot Lite and Usage Pilot Pro: both editions in one plugin with a switch, which is what the tests run. The published plugins are under plugins/, made by scripts/make-plugins.mjs.",
+  "author": {
+    "name": "Schattiges"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/Schattiges/usage-pilot-pro",
+  "repository": "https://github.com/Schattiges/usage-pilot-pro",
+  "keywords": [
+    "tokens",
+    "usage",
+    "limits",
+    "cost",
+    "prompt cache",
+    "devices",
+    "sync",
+    "cowork",
+    "effort",
+    "handoff"
+  ],
+  "types": "./types/index.d.ts",
+  "network": {
+    "hosts": [
+      "api.github.com"
+    ]
+  },
+  "userConfig": {
+    "edition": {
+      "type": "string",
+      "title": "Edition",
+      "description": "light: the small edition, the scope of the original Usage Pilot. pro: everything, with the Insights tab, cold-start causes, settings profiles and diagnostics. /edition switches too, and shows what each holds. The history is the same in both.",
+      "default": "light",
+      "options": [
+        "light",
+        "pro"
+      ]
+    },
+    "cacheTtl": {
+      "type": "string",
+      "title": "Prompt cache lifetime",
+      "description": "auto learns it from this chat's own requests (1h on most subscriptions, 5m on the API), then from your latest main-chat transcripts.",
+      "default": "auto",
+      "options": [
+        "auto",
+        "5m",
+        "1h"
+      ]
+    },
+    "keepWarm": {
+      "type": "boolean",
+      "title": "Keep the cache warm while idle",
+      "description": "Sends a tiny cache-read ping shortly before the cache would expire, so your next message does not re-write the whole context.",
+      "default": false
+    },
+    "keepWarmMinutes": {
+      "type": "number",
+      "title": "Keep warm for (minutes after you go idle)",
+      "description": "How long past the cache's own lifetime keep-warm keeps pinging before it gives up.",
+      "default": 60
+    },
+    "keepWarmMode": {
+      "type": "string",
+      "title": "Keep-warm: when to ping",
+      "description": "smart: a ping is sent only where it is expected to cost less than the cold start it avoids, judged from the context's size and from how long your own breaks usually last; it stops once more pings would cost more than one cold start. always: every time the cache is about to run out, within the limits below.",
+      "default": "smart",
+      "options": [
+        "smart",
+        "always"
+      ]
+    },
+    "keepWarmStopPercent": {
+      "type": "number",
+      "title": "Keep-warm: stop at this limit (%)",
+      "description": "No keep-warm ping is sent while a usage limit window is at or above this percentage (less your reserve).",
+      "default": 85
+    },
+    "keepWarmDailyUsd": {
+      "type": "number",
+      "title": "Keep-warm: daily cap (USD)",
+      "description": "The most all sessions on this device may spend on keep-warm pings in a day, at API prices. 0 for no cap.",
+      "default": 2
+    },
+    "coolingAlert": {
+      "type": "boolean",
+      "title": "Warn before the cache cools",
+      "description": "A toast shortly before a big prompt cache expires while you are idle (10 min before for a 1h cache, 90 s for 5m). Off while keep-warm is on.",
+      "default": true
+    },
+    "preflight": {
+      "type": "string",
+      "title": "Preflight check",
+      "description": "prefix: prompts starting with ?? are checked first. always: every prompt you type. auto: no pane; a cheap model picks the effort for each prompt and it is applied to that turn. off: only the Preflight button and /preflight.",
+      "default": "prefix",
+      "options": [
+        "prefix",
+        "always",
+        "auto",
+        "off"
+      ]
+    },
+    "helperModel": {
+      "type": "string",
+      "title": "Model for preflight and auto effort",
+      "description": "A cheap model that rates effort, plans and rewrites your prompt.",
+      "default": "haiku"
+    },
+    "confirmCalls": {
+      "type": "boolean",
+      "title": "Ask before a preflight check or a handoff is sent",
+      "description": "Both call a model and cost tokens. With this on, the pane first shows about what the call costs and waits for your yes. Auto effort and keep-warm, which you turn on yourself, do not ask.",
+      "default": true
+    },
+    "expensiveTurnUsd": {
+      "type": "number",
+      "title": "Warn when one turn costs more than (USD, API prices)",
+      "description": "0 turns the warning off.",
+      "default": 1
+    },
+    "dailyBudgetUsd": {
+      "type": "number",
+      "title": "Daily budget (USD, API prices)",
+      "description": "A bar in the stats pane and a warning when reached. With devices synced it counts all of them. 0 means no budget.",
+      "default": 0
+    },
+    "monthlyBudgetUsd": {
+      "type": "number",
+      "title": "Monthly budget (USD, API prices)",
+      "description": "A bar in the stats pane and a warning when reached. With devices synced it counts all of them. 0 means no budget.",
+      "default": 0
+    },
+    "budgetRollover": {
+      "type": "boolean",
+      "title": "Monthly budget: carry over what was left",
+      "description": "Adds what last month left unspent of the monthly budget to this month.",
+      "default": false
+    },
+    "sessionBudgetUsd": {
+      "type": "number",
+      "title": "Session budget (USD)",
+      "description": "A cap for one chat, at API prices: its progress shows in the stats pane, and a note comes at 80% and when it is reached. 0 for none. It warns; it does not block.",
+      "default": 0
+    },
+    "projectBudgets": {
+      "type": "string",
+      "title": "Project budgets (USD a month)",
+      "description": "Monthly budgets by project folder name, as a list: app=50, site=20. Usage Pilot Pro shows each with /usage-pro budgets and notes when one is reached. It warns; it does not block.",
+      "default": ""
+    },
+    "subscriptionUsd": {
+      "type": "number",
+      "title": "Subscription price (USD a period)",
+      "description": "What your Claude plan costs per billing period. Usage Pilot Pro then shows what the period's usage would have cost at API prices against it. 0 to leave it out.",
+      "default": 0
+    },
+    "billingDay": {
+      "type": "number",
+      "title": "Billing period starts on day",
+      "description": "The day of the month your billing period begins (1 to 31; a shorter month ends it on its last day).",
+      "default": 1
+    },
+    "planPrices": {
+      "type": "string",
+      "title": "Prices to compare against (USD)",
+      "description": "Other plan prices to hold the same period against, as a list: 20, 100, 200.",
+      "default": "20, 100, 200"
+    },
+    "currency": {
+      "type": "string",
+      "title": "Second currency",
+      "description": "A three-letter code such as CHF or EUR to show beside US dollars. Empty for dollars alone.",
+      "default": ""
+    },
+    "currencyRate": {
+      "type": "number",
+      "title": "Second currency: rate",
+      "description": "How much of that currency one US dollar is, set by you (for example 0.80). Nothing is looked up online.",
+      "default": 0
+    },
+    "customPrices": {
+      "type": "string",
+      "title": "Custom API prices",
+      "description": "Your own prices in USD per million tokens, where the built-in table is wrong for you: model=input/output/cache-read, optionally /write-5m/write-1h and @YYYY-MM-DD for the day it applies from, separated by semicolons. Example: opus-5-5=4/20/0.2@2026-11-01. Usage already counted keeps the price of its day.",
+      "default": ""
+    },
+    "reservePercent": {
+      "type": "number",
+      "title": "Limit reserve (%)",
+      "description": "A part of each usage limit you want to keep free for other work. Warnings and keep-warm treat the limit as full that much earlier. It changes nothing on the provider side.",
+      "default": 0
+    },
+    "handoffAtPercent": {
+      "type": "number",
+      "title": "Suggest a handoff when the context is this full (%)",
+      "description": "0 turns the suggestion off.",
+      "default": 60
+    },
+    "contextBudgetTokens": {
+      "type": "number",
+      "title": "Context budget (tokens)",
+      "description": "A note when this chat's context passes this many tokens, for example 150000. 0 for none.",
+      "default": 0
+    },
+    "contextProfile": {
+      "type": "string",
+      "title": "Context advice",
+      "description": "How readily Usage Pilot Pro suggests a handoff: careful suggests one only if it pays back within 10 turns, balanced within 20, aggressive within 40.",
+      "default": "balanced",
+      "options": [
+        "careful",
+        "balanced",
+        "aggressive"
+      ]
+    },
+    "handoffTemplate": {
+      "type": "string",
+      "title": "Handoff: your own sections",
+      "description": "Section titles for the handoff, as a list, to use instead of the built-in ones. Example: Goal, Decisions, State, Files, Open questions, Next steps.",
+      "default": ""
+    },
+    "showBand": {
+      "type": "boolean",
+      "title": "Show the usage bar above the prompt",
+      "description": "Context, limits, cache timer and cost in one row (and the status line in a terminal).",
+      "default": true
+    },
+    "bandMode": {
+      "type": "string",
+      "title": "Usage bar: size",
+      "description": "standard is the bar as it always was. compact shows the figures alone and one button. advanced adds the month, the budget and the model.",
+      "default": "standard",
+      "options": [
+        "compact",
+        "standard",
+        "advanced"
+      ]
+    },
+    "bandItems": {
+      "type": "string",
+      "title": "Usage bar: items",
+      "description": "Your own choice and order of what the bar shows, in place of the size's own: any of ctx, limits, cache, session, today, month, devices, model, budget. Example: cache, limits, ctx.",
+      "default": ""
+    },
+    "palette": {
+      "type": "string",
+      "title": "Usage bar: colours",
+      "description": "default colours every level. calm colours only what needs attention. mono uses no colour and marks a level with ! or !! beside the figure.",
+      "default": "default",
+      "options": [
+        "default",
+        "calm",
+        "mono"
+      ]
+    },
+    "hotkeys": {
+      "type": "string",
+      "title": "Usage bar: keys",
+      "description": "One key per button while the bar has the focus: preflight=p, handoff=h, stats=s. A digit, a lowercase letter or a punctuation mark each.",
+      "default": ""
+    },
+    "language": {
+      "type": "string",
+      "title": "Language",
+      "description": "en is the default: everything in English. auto follows your system; de shows the bar, the tabs, the help and the glossary in German (the reports stay English).",
+      "default": "en",
+      "options": [
+        "auto",
+        "en",
+        "de"
+      ]
+    },
+    "syncFolder": {
+      "type": "string",
+      "title": "Device sync: shared folder",
+      "description": "See what each of your devices used. A folder your cloud drive keeps in sync on every device (iCloud Drive, OneDrive, Dropbox, Google Drive, Syncthing), for example ~/OneDrive/usage-pilot. Each device writes one small file there: token counts, costs, model ids and its name. Cowork cannot reach such a folder: give it the GitHub token (it may stay set beside the folder). Empty turns it off.",
+      "default": ""
+    },
+    "syncToken": {
+      "type": "string",
+      "sensitive": true,
+      "title": "Device sync: GitHub token",
+      "description": "Instead of a folder: a GitHub token with the Gists permission (read and write). Your devices then meet in a private gist of that account, found again on each device from the token alone. Works everywhere, Cowork and cloud sessions included. The app keeps it as a secret; it is taken only here, never in a command or a pane. Used when no folder is set.",
+      "default": ""
+    },
+    "syncPassphrase": {
+      "type": "string",
+      "title": "Devices: sync passphrase",
+      "description": "Encrypts what this device publishes for your other devices, and reads theirs. Set the same passphrase on every device. Use a long one (six random words or more): /usage-pro sync passphrase puts one on your clipboard. Without it the files are plain text.",
+      "sensitive": true
+    },
+    "syncMode": {
+      "type": "string",
+      "title": "Sync: when",
+      "description": "adaptive publishes a few minutes after usage changed and looks for the other devices every quarter hour. periodic keeps the interval below. manual syncs only on /devices sync.",
+      "default": "adaptive",
+      "options": [
+        "adaptive",
+        "periodic",
+        "manual"
+      ]
+    },
+    "syncMinutes": {
+      "type": "number",
+      "title": "Sync: interval (minutes)",
+      "description": "For \"periodic\": the minutes between two syncs.",
+      "default": 15
+    },
+    "syncCategories": {
+      "type": "string",
+      "title": "Sync: what to share",
+      "description": "Usage is always shared once sync is on. Add any of: projects (this month's totals of the projects in \"Project map\", by the label you gave), settings (those without secrets or paths, offered to your other devices), learning (the lengths of your breaks, and how far preflight estimates were off: numbers only). Example: usage, projects.",
+      "default": "usage"
+    },
+    "projectMap": {
+      "type": "string",
+      "title": "Project map",
+      "description": "Folders that are one project, under a label of yours: label=folder name, other name; label2=name. Mapped projects are shown together, and shared across devices if \"projects\" is on above.",
+      "default": ""
+    },
+    "deviceGroups": {
+      "type": "string",
+      "title": "Device groups",
+      "description": "Devices to add up together in /usage-pro devices: group=device name, device name; group2=name.",
+      "default": ""
+    },
+    "deviceExpiryDays": {
+      "type": "number",
+      "title": "Devices: old after (days)",
+      "description": "A device not seen for this many days is listed apart as old. Its totals stay counted. 0 never does.",
+      "default": 0
+    },
+    "deviceName": {
+      "type": "string",
+      "title": "This device's name",
+      "description": "How this device is named beside your others. Empty uses the computer's name.",
+      "default": ""
+    },
+    "muteNotices": {
+      "type": "string",
+      "title": "Notices: mute categories",
+      "description": "Categories of unasked notices to hold back, as a list: cache, limits, budget, context, turn, sync, info (or all). Urgent ones, such as a limit at 90%, always show. /usage-notices lists what was held back.",
+      "default": ""
+    },
+    "quietHours": {
+      "type": "string",
+      "title": "Notices: quiet hours",
+      "description": "Hours in which only urgent notices show, as from-to in 24-hour time, for example 22-7. Empty for none.",
+      "default": ""
+    },
+    "desktopNotices": {
+      "type": "boolean",
+      "title": "Notices: also as desktop notifications",
+      "description": "Raises warnings and urgent notices through your own notification channel too, where the app supports it.",
+      "default": false
+    },
+    "runawayRequests": {
+      "type": "number",
+      "title": "Runaway turn: requests",
+      "description": "A note when one turn, with its subagents, has made this many requests and is still running. 0 turns it off. It only tells you; nothing is stopped.",
+      "default": 150
+    },
+    "autopilot": {
+      "type": "string",
+      "title": "Routing: mode",
+      "description": "Usage Pilot Pro only. off: nothing. shadow: each prompt is classified and the choice recorded, nothing changes. advise: a note says which model and effort it would pick. apply: the pick is used for the turn, within the allowed models and efforts. It classifies with rules on your computer and asks no model. After a failure it only advises.",
+      "default": "off",
+      "options": [
+        "off",
+        "shadow",
+        "advise",
+        "apply"
+      ]
+    },
+    "routeModels": {
+      "type": "string",
+      "title": "Routing: allowed models",
+      "description": "The models routing may name, as a list of haiku, sonnet, opus, fable. In apply mode nothing outside this list is ever used.",
+      "default": "haiku, sonnet, opus, fable"
+    },
+    "effortMin": {
+      "type": "string",
+      "title": "Routing: lowest effort",
+      "description": "Routing never goes below this effort.",
+      "default": "low",
+      "options": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    "effortMax": {
+      "type": "string",
+      "title": "Routing: highest effort",
+      "description": "Routing never goes above this effort.",
+      "default": "max",
+      "options": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    "routeWeights": {
+      "type": "string",
+      "title": "Routing: what matters",
+      "description": "How much quality, cost and speed count, for example quality=2, cost=1, speed=1. Empty weighs them alike.",
+      "default": ""
+    },
+    "subagentModel": {
+      "type": "string",
+      "title": "Routing: model for subagents",
+      "description": "In apply mode, subagents run on this model (haiku, sonnet, opus or fable). Empty leaves them as they are.",
+      "default": ""
+    },
+    "routeLearning": {
+      "type": "boolean",
+      "title": "Routing: learn from my results",
+      "description": "Lets routing use your own recorded turns and ratings, kept on this computer. Off uses the rules alone.",
+      "default": true
+    },
+    "tracking": {
+      "type": "string",
+      "title": "Usage Pilot Pro: detail kept",
+      "description": "basic keeps totals only. technical also keeps, per request and tool call, its time, model, size and duration (never a prompt, a reply or a tool input) for the Pro reports.",
+      "default": "technical",
+      "options": [
+        "basic",
+        "technical"
+      ]
+    },
+    "requestRetention": {
+      "type": "number",
+      "title": "Usage Pilot Pro: requests kept",
+      "description": "How many of the latest requests stay on this computer across chats for /usage-pro requests. 0 keeps them for the running chat only. At most 2000. Your totals do not depend on this.",
+      "default": 300
+    },
+    "dashboard": {
+      "type": "string",
+      "title": "Usage Pilot Pro: dashboard",
+      "description": "The reports /usage-pro dashboard shows, in your order, up to eight. Example: pace, cache, context, score.",
+      "default": "pace, cache, context"
+    },
+    "periodicReport": {
+      "type": "string",
+      "title": "Usage Pilot Pro: periodic summary",
+      "description": "Writes a summary of the week or month just ended to a file in your Claude folder, at the first chat after it ends. Nothing is sent anywhere.",
+      "default": "off",
+      "options": [
+        "off",
+        "weekly",
+        "monthly"
+      ]
+    },
+    "safeMode": {
+      "type": "boolean",
+      "title": "Safe mode",
+      "description": "Only the usage views run: keep-warm, preflight by itself, routing, device sync and the request log are held. Also turns itself on after three starts that did not finish, and off again at the next one that does.",
+      "default": false
+    },
+    "resourceProfile": {
+      "type": "string",
+      "title": "Resource profile",
+      "description": "auto follows the edition: Light runs minimal (for a weak laptop: looks every 30 s, rescans every 30 min, reads in small steps, keeps no request or tool log), Pro runs full (for a strong computer: looks every 10 s, rescans every 5 min, keeps up to 2,000 requests for the explorer) and steps down to efficient by itself if this computer reads transcripts slowly. efficient is the pace of Usage Pilot. Totals, costs and cache figures are the same in all of them.",
+      "default": "auto",
+      "options": [
+        "auto",
+        "minimal",
+        "efficient",
+        "full"
+      ]
+    },
+    "otherProviders": {
+      "type": "string",
+      "title": "Other providers",
+      "description": "Reads the token counts other AI tools log on this computer and shows them apart from Claude's: codex for the Codex logs under your home folder. Only token counts and limits are read, never a message. off reads nothing.",
+      "default": "off",
+      "options": [
+        "off",
+        "codex"
+      ]
+    },
+    "ownMetrics": {
+      "type": "string",
+      "title": "Usage Pilot Pro: own metrics",
+      "description": "Figures of your own for /usage-pro rules: name = expression; name2 = expression. Numbers, + - * / and brackets over: session_usd, today_usd, month_usd, context_tokens, context_percent, limit_5h, limit_7d, turn_usd, turn_requests, cache_hit, requests. Example: per_request = session_usd / requests.",
+      "default": ""
+    },
+    "ownRules": {
+      "type": "string",
+      "title": "Usage Pilot Pro: own rules",
+      "description": "Notices of your own: when <figure> >= <number> say <text>; one per line or separated by ;. A rule only says its text, once a chat; it changes nothing. Example: when turn_usd > 2 say That turn was expensive.",
+      "default": ""
+    },
+    "lab": {
+      "type": "string",
+      "title": "Usage Pilot Pro: lab",
+      "description": "Experiments, off unless named here. duplicates: says when a prompt looks like one you sent in the last two weeks (keeps a fingerprint, never the text).",
+      "default": ""
+    }
+  }
+}

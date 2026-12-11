@@ -1,0 +1,15 @@
+# Written by Claude Code when it loads the plugin from this folder
+.claude-plugin/types/
+
+# Editors and the system
+.DS_Store
+*.log
+*~
+*.swp
+
+# Local assistant preferences
+.claude/settings.local.json
+vault/PREFERENCES.local.md
+
+# The working checkpoint: local state of the owner's computer, not part of a release
+vault/CURRENT.md
