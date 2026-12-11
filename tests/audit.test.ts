@@ -1,14 +1,17 @@
 // What the second review pass found, each held by a case here.
 import { expect, test } from 'claude-code/testing'
 
+import { parseFilter, sumRange } from '../hooks/analytics'
 import { redactSecrets } from '../hooks/context'
 import { keyRing, KDF_MIN, toBase64 } from '../hooks/crypt'
 import { setupLines } from '../hooks/face'
 import { featureLines } from '../hooks/help'
+import { beyondByMonth } from '../hooks/importer'
 import { simulateWarm } from '../hooks/lab'
 import { modelLabel, parseCustomRates, ratesFor, setCustomRates } from '../hooks/pricing'
 import { classify, LADDER, recommend } from '../hooks/routing'
 import type { RouteInput } from '../hooks/routing'
+import type { ScanCache } from '../hooks/scan'
 
 const MINUTE = 60_000
 
@@ -113,3 +116,34 @@ test(
     expect(again !== first && again?.join() === first?.join()).toBe(true)
   },
 )
+
+test('an import that overlaps keeps the days of what is left, and every count sums to what the months left', () => {
+  const now = new Date(2026, 11, 11, 12).getTime()
+  const hour = (month: number, day: number, h = 9) => Math.floor(new Date(2026, month, day, h).getTime() / 3_600_000)
+  const row = (at: number, req: number, micros: number) => [at, 0, req, req * 10, req * 100, 0, 0, 0, micros]
+  // Three days of November in the old archive; this plugin's own archive already holds a third of that month, rolled up.
+  const from = { models: ['claude-opus-5-5'], rows: [row(hour(10, 1), 3, 3_000_000), row(hour(10, 2), 3, 3_000_000), row(hour(10, 20), 3, 3_000_000), row(hour(9, 5), 2, 1_000_000)] }
+  const own = { models: ['claude-opus-5-5'], rows: [row(hour(10, 15, 12), 3, 3_000_000)] }
+  const rest = beyondByMonth(from, own, now)
+  expect(rest.overlap).toBe(1)
+  // The days stay the days they were: nothing moved to the 15th.
+  expect(rest.rows.rows.map(r => r[0])).toEqual([hour(9, 5), hour(10, 1), hour(10, 2), hour(10, 20)])
+  const sum = (i: number) => rest.rows.rows.reduce((n, r) => n + (r[i] ?? 0), 0)
+  expect([sum(2), sum(3), sum(4), sum(8)]).toEqual([8, 80, 800, 7_000_000])
+  // October had no overlap and is as it was.
+  expect(rest.rows.rows[0]).toEqual(row(hour(9, 5), 2, 1_000_000))
+  // Nothing in common: every row comes back as it was.
+  expect(beyondByMonth(from, { models: ['claude-sonnet-5-5'], rows: [row(hour(10, 3), 1, 1)] }, now).rows.rows).toEqual(from.rows)
+  // All of a month already held: nothing of it is left.
+  expect(beyondByMonth({ models: from.models, rows: from.rows.slice(0, 3) }, { models: own.models, rows: [row(hour(10, 15, 12), 9, 9_000_000)] }, now).rows.rows).toEqual([])
+})
+
+test('a range report tells two folders of one name apart, as the tabs do', () => {
+  const at = Math.floor(new Date(2026, 10, 18, 9).getTime() / 3_600_000)
+  const file = (cwd: string) => ({ size: 1, mtimeMs: 1, sessionId: cwd, cwd, last: 0, models: ['claude-opus-5-5'], rows: [[at, 0, 1, 0, 1_000_000, 0, 0, 0, 20_000_000]] })
+  const cache: ScanCache = { v: 2, files: { a: file('/work/api/backend'), b: file('/work/shop/backend'), c: file('/work/app') } }
+  const sum = sumRange(cache, parseFilter('range=all', new Date(2026, 10, 18, 12).getTime()))
+  expect([...sum.projects.keys()].sort()).toEqual(['app', 'backend (api)', 'backend (shop)'])
+  // A naming of the caller's own still counts where one is given (a forecast by folder name).
+  expect([...sumRange(cache, parseFilter('range=all', new Date(2026, 10, 18, 12).getTime()), cwd => cwd.split('/').pop() ?? '').projects.keys()].sort()).toEqual(['app', 'backend'])
+})

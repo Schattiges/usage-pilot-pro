@@ -176,6 +176,48 @@ export function beyond(from: Rows, own: Rows): { rows: Rows; overlap: number } {
   return { rows: { models: [...from.models], rows }, overlap }
 }
 
+/**
+ * `beyond` where either side may have rolled its hours up: the two are compared
+ * month by month, and what is left of a month is spread over the rows `from`
+ * had in it, in their proportion. So the rest keeps its days and hours, and
+ * every count sums to exactly what the monthly comparison left.
+ */
+export function beyondByMonth(from: Rows, own: Rows, now: number): { rows: Rows; overlap: number } {
+  const whole = coarsen(from, now, 0, 0)
+  const rest = beyond(whole, coarsen(own, now, 0, 0))
+  if (rest.overlap === 0) return { rows: { models: [...from.models], rows: from.rows.map(r => [...r]) }, overlap: 0 }
+  const cellOf = (r: readonly number[]) => `${coarsen({ models: from.models, rows: [[...r]] }, now, 0, 0).rows[0]?.[0] ?? 0}:${from.models[r[1] ?? 0] ?? ''}`
+  const keyed = (rows: Rows) => new Map<string, number[]>(rows.rows.map(r => [`${r[0]}:${rows.models[r[1] ?? 0] ?? ''}`, r]))
+  const before = keyed(whole)
+  const after = keyed(rest.rows)
+  const cells = new Map<string, number[][]>()
+  for (const r of from.rows) {
+    const key = cellOf(r)
+    cells.set(key, [...(cells.get(key) ?? []), r])
+  }
+  const rows: number[][] = []
+  for (const [key, members] of cells) {
+    const left = after.get(key)
+    const had = before.get(key)
+    if (!left || !had) continue
+    const given = new Array<number>(left.length).fill(0)
+    members.forEach((r, at) => {
+      const isLast = at === members.length - 1
+      const out = [r[0] ?? 0, r[1] ?? 0]
+      for (let i = 2; i < left.length; i++) {
+        const total = had[i] ?? 0
+        const share = isLast ? (left[i] ?? 0) - (given[i] ?? 0) : total > 0 ? Math.floor(((r[i] ?? 0) * (left[i] ?? 0)) / total) : 0
+        given[i] = (given[i] ?? 0) + share
+        out.push(Math.max(0, share))
+      }
+      if (out.slice(2).some(n => n > 0)) rows.push(out)
+    })
+  }
+  rows.sort((a, b) => (a[0] ?? 0) - (b[0] ?? 0) || (a[1] ?? 0) - (b[1] ?? 0))
+
+  return { rows: { models: [...from.models], rows }, overlap: rest.overlap }
+}
+
 /** Rolls the layer's older hours up until it fits what the store can spare. Nothing is dropped. */
 export function fitLayer(layer: LegacyLayer, now: number, limit = LEGACY_LIMIT): LegacyLayer {
   const steps: readonly (readonly [number, number])[] = [
@@ -263,7 +305,7 @@ export function planImport(stored: unknown, own: Own, source: StoreFile, now: nu
   for (const [key, held] of Object.entries(archives)) {
     const mine = own.cache.files[ARCHIVE + key]
     if (!mine) continue
-    const rest = beyond(coarsen(held, now, 0, 0), coarsen(mine, now, 0, 0))
+    const rest = beyondByMonth(held, mine, now)
     usage.overlap += rest.overlap
     archives[key] = { ...held, ...rest.rows }
   }

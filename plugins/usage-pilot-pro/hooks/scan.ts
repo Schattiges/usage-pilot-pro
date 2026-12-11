@@ -640,6 +640,35 @@ export function folderIdentity(cwd: string): string {
   return /^([A-Za-z]:|\/\/)/.test(path) ? path.toLowerCase() : path
 }
 
+/**
+ * How the projects of a cache are told apart and named, for every view alike.
+ * Two folders named alike (`api/backend`, `shop/backend`) are two projects:
+ * the whole path tells them apart, and the parent's name is added to the label.
+ */
+export function projectNames(cache: ScanCache): { folderOf: (path: string, agg: FileAgg) => string; projectLabel: (folder: string) => string } {
+  const placeOf = (path: string, agg: FileAgg) => (agg.cwd || (isArchive(path) ? '' : path.replace(/\/[^/]*$/, ''))).replace(/\\/g, '/').replace(/\/+$/, '')
+  const folderOf = (path: string, agg: FileAgg) => folderIdentity(placeOf(path, agg))
+  const named = new Map<string, Set<string>>()
+  // The folder as it was first written, for its name: the identity is lower-cased where the disk does not tell cases apart.
+  const written = new Map<string, string>()
+  for (const [path, agg] of Object.entries(cache.files)) {
+    const folder = folderOf(path, agg)
+    const name = basename(folder)
+    named.set(name, (named.get(name) ?? new Set()).add(folder))
+    if (!written.has(folder)) written.set(folder, placeOf(path, agg))
+  }
+  const projectLabel = (folder: string) => {
+    const shown = written.get(folder) ?? folder
+    const name = basename(shown) || 'unknown folder'
+    if ((named.get(basename(folder))?.size ?? 0) < 2) return name
+    const parent = basename(dirname(shown))
+
+    return parent ? `${name} (${parent})` : name
+  }
+
+  return { folderOf, projectLabel }
+}
+
 /** The legacy layer's own archives: usage imported from Usage Pilot, kept apart from what this plugin read itself. */
 export const LEGACY = '@archive:@legacy:'
 
@@ -744,26 +773,7 @@ export function summarize(cache: ScanCache, now: number, windows: Windows, read:
     }
   }
 
-  // Two folders named alike (`api/backend`, `shop/backend`) are two projects: the whole path tells them apart.
-  const placeOf = (path: string, agg: FileAgg) => (agg.cwd || (isArchive(path) ? '' : path.replace(/\/[^/]*$/, ''))).replace(/\\/g, '/').replace(/\/+$/, '')
-  const folderOf = (path: string, agg: FileAgg) => folderIdentity(placeOf(path, agg))
-  const named = new Map<string, Set<string>>()
-  // The folder as it was first written, for its name: the identity is lower-cased where the disk does not tell cases apart.
-  const written = new Map<string, string>()
-  for (const [path, agg] of Object.entries(cache.files)) {
-    const folder = folderOf(path, agg)
-    const name = basename(folder)
-    named.set(name, (named.get(name) ?? new Set()).add(folder))
-    if (!written.has(folder)) written.set(folder, placeOf(path, agg))
-  }
-  const projectLabel = (folder: string) => {
-    const shown = written.get(folder) ?? folder
-    const name = basename(shown) || 'unknown folder'
-    if ((named.get(basename(folder))?.size ?? 0) < 2) return name
-    const parent = basename(dirname(shown))
-
-    return parent ? `${name} (${parent})` : name
-  }
+  const { folderOf, projectLabel } = projectNames(cache)
 
   for (const [path, agg] of Object.entries(cache.files)) {
     const folder = folderOf(path, agg)

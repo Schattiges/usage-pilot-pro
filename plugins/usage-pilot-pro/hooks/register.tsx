@@ -285,7 +285,7 @@ const LINK_KEY = 'sync-link'
 /** The tool Claude reads the usage with where a person asks in words, as in Cowork. */
 const REPORT_TOOL = 'mcp__usage-pilot-pro__usage_report'
 /** The version a device file names where the manifest cannot be read. */
-const VERSION = '2.0.0-alpha.1'
+const VERSION = '2.0.0-alpha.2'
 const CONTINUE = 'Continue this work from the handoff a previous chat wrote:\n\n'
 
 /** One handoff as the list keeps it: when, where, how good, and which chats it joins. Never its text. */
@@ -804,7 +804,9 @@ export const register: Register = (on, options) => {
     }
     // A fresh install of one edition takes over what the other, or the build before the split, kept here.
     const adoptedFrom = await adoptStore($, await $.clock.now()).catch(() => undefined)
-    if (adoptedFrom) say($, 'info', `Your usage history and what this plugin kept were taken over from the plugin installed before (${adoptedFrom}). That one can be turned off now; its own data is left as it was.`)
+    const adoptedNote = adoptedFrom ? `Your usage history and what this plugin kept were taken over from the plugin installed before (${adoptedFrom}). That one can be turned off now; its own data is left as it was.` : ''
+    // Lite learns a moment later whether Pro is on beside it: where it is, Lite steps back and does not say this.
+    if (adoptedNote && !isLite) say($, 'info', adoptedNote)
     $.clock.after(isLite ? 700 : 300, () => {
       ;(async () => {
         for (const command of COMMANDS) {
@@ -820,6 +822,7 @@ export const register: Register = (on, options) => {
         await update($, pilotAtom, () => isPilotOn)
         isSteppedBack = isSiblingOn
         noticeCfg.isSteppedBack = false
+        if (adoptedNote && isLite && !isSiblingOn) say($, 'info', adoptedNote)
         if (isSiblingOn) {
           say($, 'info', `${BRAND.pro} is on too, so it is the one that runs: its commands and its bar are the ones you see, and ${BRAND.light} steps back. Turn one of the two off (in the desktop app: Customize, Plugins).`)
           noticeCfg.isSteppedBack = true
@@ -1162,10 +1165,6 @@ export const register: Register = (on, options) => {
         syncFailures = 0
         // What the other devices learned about breaks is added to this one's, where that is shared here.
         if (opt.syncCategories.on.has('learning')) {
-          // Compared by what is in it: at sixty entries the length says nothing any more.
-          if (mergeGaps(gaps, docs, me.id).some((g, i) => g !== gaps[i])) {
-            gaps = await change<number[]>('gaps', held => mergeGaps(asGaps(held), docs, me.id))
-          }
           // And how far preflight estimates were off there (07.10): the correction rests on every device's turns.
           const cal = asCalibration(await $.store.get('preflight-cal'))
           const calFrom = Number(await $.store.get('preflight-cal-from')) || 0
@@ -1462,7 +1461,7 @@ export const register: Register = (on, options) => {
           const due = periodDue(opt.periodicReport, t0, String((await $.store.get('report-last')) ?? ''))
           if (due) {
             const filter = parseFilter(due.filter, t0)
-            const sum = sumRange(view, filter, folder => basename(cleanPath(folder, '')) || 'unknown')
+            const sum = sumRange(view, filter)
             // Marked as done either way: a period without usage gets no file and is not asked about again.
             await $.store.set('report-last', due.key)
             if (sum.total.req > 0) {
@@ -1530,7 +1529,8 @@ export const register: Register = (on, options) => {
         // What the other devices' pings cost today counts against the same cap.
         dayUsd: (day.day === today ? Number(day.usd) || 0 : 0) + docs.filter(d => d.id !== me.id && !d.gone && d.extra?.warm?.day === today).reduce((sum, d) => sum + (d.extra?.warm?.usd ?? 0), 0),
         dailyCapUsd: opt.keepWarmDailyUsd,
-        gaps,
+        // With what the other devices learned, where that is shared here: a view, this device's own list stays its own.
+        gaps: opt.syncCategories.on.has('learning') ? mergeGaps(gaps, docs, me.id) : gaps,
         tickGapMs,
       })
       if (!verdict.ping) {
@@ -4202,7 +4202,7 @@ export const register: Register = (on, options) => {
       if (filter.errors.length > 0) return { text: bullets(filter.errors) }
       if (picked && picked.unknown.length > 0) return { text: `Not a part of the report: ${picked.unknown.join(', ')}. The parts are total, models, projects, days and cache.` }
       const layer = asLayer(await $.store.get(LEGACY_KEY))
-      const sum = sumRange(withLegacy(asCache(await $.store.get(SCAN_KEY)), layer?.archives), filter, folder => basename(cleanPath(folder, '')) || 'unknown')
+      const sum = sumRange(withLegacy(asCache(await $.store.get(SCAN_KEY)), layer?.archives), filter)
       if (name === 'query') return { text: bullets(rangeLines(sum, filter)) }
       if (sum.total.req === 0) return { text: `No usage matches (${filter.label}): nothing to ${name}.` }
       const text = asked.options ? exportText(sum, filter, asked.options, t) : reportText(sum, filter, picked?.metrics ?? [], isNamed, t)

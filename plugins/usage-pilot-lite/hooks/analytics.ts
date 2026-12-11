@@ -6,7 +6,7 @@ import type { Bucket, History, HistoryRow, TurnTag } from '../types'
 import { clock, dayKey, dur, hash, tok, usd } from './fmt'
 import { contextCost, modelLabel, priceOf, ratesFor } from './pricing'
 import type { Decision } from './routing'
-import { addRow, emptyBucket } from './scan'
+import { addRow, emptyBucket, projectNames } from './scan'
 import type { ScanCache } from './scan'
 
 const HOUR = 3_600_000
@@ -617,7 +617,9 @@ export type RangeSum = { total: Bucket; models: Map<string, Bucket>; projects: M
  * is one hour of one model in one chat, so a range is cut at whole hours: in
  * a time zone with a half-hour offset a day's edge is off by that half hour.
  */
-export function sumRange(cache: ScanCache, f: Filter, projectOf: (cwd: string) => string): RangeSum {
+export function sumRange(cache: ScanCache, f: Filter, projectOf?: (cwd: string) => string): RangeSum {
+  // Without a naming of the caller's own, projects are told apart and named as the tabs do it.
+  const names = projectOf ? undefined : projectNames(cache)
   const out: RangeSum = { total: emptyBucket(), models: new Map(), projects: new Map(), days: new Map(), files: 0 }
   const from = f.from === undefined ? -Infinity : Math.floor(f.from / HOUR)
   const to = f.to === undefined ? Infinity : Math.ceil(f.to / HOUR)
@@ -627,8 +629,8 @@ export function sumRange(cache: ScanCache, f: Filter, projectOf: (cwd: string) =
 
     return b
   }
-  for (const agg of Object.values(cache.files)) {
-    const project = projectOf(agg.cwd)
+  for (const [path, agg] of Object.entries(cache.files)) {
+    const project = projectOf ? projectOf(agg.cwd) : (names?.projectLabel(names.folderOf(path, agg)) ?? 'unknown folder')
     if (f.project && !project.toLowerCase().includes(f.project)) continue
     if (f.projectExact !== undefined && project.toLowerCase() !== f.projectExact) continue
     let isUsed = false

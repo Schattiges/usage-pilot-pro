@@ -1,6 +1,32 @@
 # Changelog
 
-## 2.0.0-alpha.1 (unreleased)
+## 2.0.0-alpha.2
+
+The first public pre-release. It closes what the review of alpha.1 had left open.
+
+### Fixed
+- **An import that overlapped this plugin's own archive of a folder moved what was left to the 15th of its month.** What is left now keeps its days and hours, and still sums to exactly what the monthly comparison leaves.
+- **`/usage-pro query`, `export`, `report` and the periodic summary counted two folders of one name as one project.** They are told apart and named as in the tabs (`backend (api)`, `backend (shop)`).
+- **Break lengths learned on another device replaced this device's own.** They were merged by value into the stored list, so how often a length occurred elsewhere was lost, sixty new ones pushed out this device's own, and they went on being published as its own. They are now a view for the keep-warm decision only: up to thirty from elsewhere, each as often as it occurred, and this device's list stays its own.
+- Cloud or Cowork sessions that share one device file wrote it again every cycle, because each has settings and learning of its own to add. Those alone are no longer a reason to write.
+- Lite beside Pro announced that it had taken over Pro's history and that Pro "can be turned off now", a moment before stepping back. It says that only where it runs.
+- `scripts/release-notes.mjs --check` also holds the version the plugin reports about itself against the manifest.
+
+### Seen in the real engine
+- Both published plugins were run headless in Claude Code 2.1.341 with an empty configuration: Pro alone, Lite alone, and both together. Every command of each answered, no hook was skipped, and with both on Pro answered and Lite said once that it steps back.
+
+### Known gaps
+- Not yet seen in real use: anything that needs a signed-in session (a turn's cost as it happens, preflight, handoff, keep-warm pings, routing that changes a request) and anything drawn (the bar, the panes). These are covered by the engine's test kit only.
+- The built-in price table was held against Anthropic's first-party list prices as of November 2026. Prices change: **Custom prices** overrides any of it.
+- Sync encryption needs a passphrase to be set, and its key is made with fewer rounds than recommended (see the README). It has had no outside review.
+- Device sync: a file under this device's own id that someone with write access to the sync place replaced by a plain one is still read for its older parts. Whoever can write there can add device files in any case; see [SECURITY.md](SECURITY.md).
+- Everything is in English by default. German for the bar, the tabs, the help and the glossary is available with the setting Language set to `auto` or `de`; the reports are English.
+- Thinking tokens are reported by the app for finished subagents only, never for the main chat; extra usage only as a percent of a spend limit.
+- A keep-warm ping or a handoff that starts while a turn is running can be counted twice in this chat's own cost (not in the history, which is read from the transcripts).
+- If the app copies earlier replies into a new transcript when a chat is resumed or forked, they are counted once per file. This was not seen in the transcripts checked.
+- An import takes this plugin's own archive of a folder out of the old tool's archive month by month, assuming both hold the same chats.
+
+## 2.0.0-alpha.1
 
 The successor to Usage Pilot, as two plugins from one source: **Usage Pilot Lite** (`usage-pilot-lite`) and **Usage Pilot Pro** (`usage-pilot-pro`). Each keeps a store of its own beside the old tool's, so the old tool can stay installed while you move over.
 
@@ -68,7 +94,7 @@ The successor to Usage Pilot, as two plugins from one source: **Usage Pilot Lite
 - The description of a device file said it holds project names. It does not, and never did.
 - With Usage Pilot still installed, whichever of the two started second failed to start, because the app refuses a command name another plugin holds. This plugin now starts either way, leaves the shared commands to Usage Pilot while it is on, and says so once. Found in the first run in the real engine.
 
-### Known gaps
+### Known gaps at that release
 - Seen in the real engine so far, in a headless session that was not signed in: loading beside the installed Usage Pilot, the first scan of real transcripts, the import preview, some thirty reports, the encrypted device file (also opened with Node's own crypto) and the Codex reader. Not yet seen in real use: anything that needs a model (a turn's cost, preflight, handoff, keep-warm, routing that changes a request) and anything drawn (the bar, the panes).
 - The built-in price table was held against Anthropic's first-party list prices as of November 2026 (input, output, the long-prompt tier of Haiku 5.5 and fast mode); cache reads where the list names them. Prices change: **Custom prices** overrides any of it.
 - Sync encryption needs a passphrase to be set, and its key is made with fewer rounds than recommended (see the README). It has had no outside review.

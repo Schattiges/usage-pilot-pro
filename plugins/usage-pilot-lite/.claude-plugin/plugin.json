@@ -1,6 +1,6 @@
 {
   "name": "usage-pilot-lite",
-  "version": "2.0.0-alpha.1",
+  "version": "2.0.0-alpha.2",
   "description": "Usage Pilot Lite, the small edition: live limits and cache timer, cost per reply, what each of your devices used, token and cost stats, keep-warm, preflight and handoff. Runs lean, made for weak laptops. Imports your history from Usage Pilot.",
   "author": {
     "name": "Schattiges"

@@ -4,7 +4,7 @@ The successor to Usage Pilot, a mod for Claude Code: live limits and cache timer
 
 [![CI](https://github.com/Schattiges/usage-pilot-pro/actions/workflows/ci.yml/badge.svg)](https://github.com/Schattiges/usage-pilot-pro/actions/workflows/ci.yml)
 
-**Status: pre-release (`2.0.0-alpha.1`).** Counting, reports, import and sync are covered by the native test suite and were run against real transcripts. What needs a signed-in session (a turn's cost as it happens, preflight, handoff, keep-warm pings, routing that changes a request) and what is drawn (the bar, the panes) is tested with the engine's test kit and has not yet had long real use. See [Known gaps](CHANGELOG.md#known-gaps) and [SECURITY.md](SECURITY.md).
+**Status: pre-release (`2.0.0-alpha.2`).** Counting, reports, import and sync are covered by the native test suite and were run against real transcripts. What needs a signed-in session (a turn's cost as it happens, preflight, handoff, keep-warm pings, routing that changes a request) and what is drawn (the bar, the panes) is tested with the engine's test kit and has not yet had long real use. See [Known gaps](CHANGELOG.md#known-gaps) and [SECURITY.md](SECURITY.md).
 
 ## The two editions
 

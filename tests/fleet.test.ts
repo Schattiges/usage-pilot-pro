@@ -63,8 +63,12 @@ test('mapped projects are folded under their label, and only those named are sha
 
 test('what other devices learned and set is offered, never taken by itself', () => {
   const docs = [doc('lap', 'Laptop', { extra: { learning: { gaps: [5, 6, 7] }, settings: { at: NOW, values: { keepWarm: true, dailyBudgetUsd: 20, unknownHere: 1 } } } }), doc('me', 'Desk', { extra: { learning: { gaps: [99] } } })]
-  expect(mergeGaps([1, 5], docs, 'me')).toEqual([1, 5, 6, 7])
-  expect(mergeGaps(Array.from({ length: 60 }, (_, i) => i + 100), docs, 'me').length).toBe(60)
+  // Another device's breaks come before this one's own, each as often as it occurred: a five that both saw is two fives.
+  expect(mergeGaps([1, 5], docs, 'me')).toEqual([5, 6, 7, 1, 5])
+  // This device's own sixty are never pushed out by what another one learned.
+  const own = Array.from({ length: 60 }, (_, i) => i + 100)
+  expect(mergeGaps(own, docs, 'me')).toEqual(own)
+  expect(mergeGaps(own.slice(0, 40), docs, 'me')).toEqual([5, 6, 7, ...own.slice(0, 40)])
   const offer = settingsOffer(docs, 'me', { keepWarm: false, dailyBudgetUsd: 20 })
   // A setting that is the same here, or that this version does not have, is no change.
   expect(offer).toEqual({ from: 'Laptop', at: NOW, changes: [['keepWarm', true]] })

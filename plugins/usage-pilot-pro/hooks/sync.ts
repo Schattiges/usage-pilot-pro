@@ -729,7 +729,8 @@ export async function syncOnce(
     const theirs = mine?.parts[writer]
     const wasSealed = report.sealed.includes(me.id)
     const isCurrent =
-      mine !== undefined && mine.name === me.name && theirs !== undefined && signature(theirs) === signature(own) && same(mine.extra, asExtra(more.extra)) && wasSealed === (more.seal !== undefined)
+      mine !== undefined && mine.name === me.name && theirs !== undefined && signature(theirs) === signature(own) && (isSharedKind(me.kind) || same(mine.extra, asExtra(more.extra))) && wasSealed === (more.seal !== undefined)
+    // (Sessions that share one file each have extras of their own: those alone are no reason to write it again every cycle.)
     // A session with nothing to add leaves a shared file alone.
     const hasNothing = isSharedKind(me.kind) && theirs === undefined && own.rows.length === 0
     if (isCurrent || hasNothing) return pulled

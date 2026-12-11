@@ -96,21 +96,20 @@ export function sharedProjectLines(docs: readonly DeviceDoc[], mine: Record<stri
   ]
 }
 
-/** Break lengths learned elsewhere, added to this device's own: the newest sixty kept. */
+/**
+ * Break lengths for the keep-warm decision: this device's own, with up to
+ * thirty learned elsewhere before them. Each is taken as often as it occurred
+ * (two breaks of five minutes are two), and the result is a view: this
+ * device's own list is never changed by what another device learned.
+ */
 export function mergeGaps(own: readonly number[], docs: readonly DeviceDoc[], myId: string): number[] {
-  const seen = new Set(own)
-  const out = [...own]
+  const others: number[] = []
   for (const d of docs) {
     if (d.id === myId || d.gone) continue
-    for (const g of d.extra?.learning?.gaps ?? []) {
-      if (!seen.has(g)) {
-        seen.add(g)
-        out.push(g)
-      }
-    }
+    others.push(...(d.extra?.learning?.gaps ?? []).slice(-30))
   }
 
-  return out.slice(-60)
+  return [...others.slice(-30), ...own.slice(-60)].slice(-60)
 }
 
 /** The settings the newest other device shares, with what would change here. Nothing is applied by reading them. */

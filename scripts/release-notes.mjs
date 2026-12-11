@@ -50,13 +50,16 @@ if (isMain) {
       const held = versionOf(`plugins/${id}/.claude-plugin/plugin.json`)
       if (held !== manifest) fail(`plugins/${id} is at ${held}, the source at ${manifest}. Run: node scripts/make-plugins.mjs`)
     }
+    // The version the plugin itself reports (in diagnostics and in a device file) is a constant in the source.
+    const said = /const VERSION = '([^']+)'/.exec(read('hooks/register.tsx'))?.[1]
+    if (said !== manifest) fail(`hooks/register.tsx says VERSION ${said}, the manifest ${manifest}`)
     if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(manifest)) fail(`"${manifest}" is not a version like 2.0.0 or 2.0.0-beta.1`)
     const notes = notesFor(read('CHANGELOG.md'), manifest)
     if (notes === undefined) fail(`CHANGELOG.md has no section "## ${manifest}"`)
     if (!notes) fail(`The section "## ${manifest}" in CHANGELOG.md is empty`)
     const tag = args.includes('--tag') ? args[args.indexOf('--tag') + 1] : undefined
     if (tag !== undefined && tag !== `v${manifest}`) fail(`The tag is ${tag}, the manifest says v${manifest}`)
-    console.log(`${manifest} (${channelOf(manifest)}): the manifest, both plugins and the changelog agree`)
+    console.log(`${manifest} (${channelOf(manifest)}): the manifest, the source, both plugins and the changelog agree`)
   } else {
     const notes = notesFor(read('CHANGELOG.md'), version)
     if (!notes) fail(`CHANGELOG.md has no notes for ${version}`)

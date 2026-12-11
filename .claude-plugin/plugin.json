@@ -1,6 +1,6 @@
 {
   "name": "usage-pro",
-  "version": "2.0.0-alpha.1",
+  "version": "2.0.0-alpha.2",
   "description": "The development build of Usage Pilot Lite and Usage Pilot Pro: both editions in one plugin with a switch, which is what the tests run. The published plugins are under plugins/, made by scripts/make-plugins.mjs.",
   "author": {
     "name": "Schattiges"

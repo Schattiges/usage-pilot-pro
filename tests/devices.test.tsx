@@ -2014,3 +2014,22 @@ test("this plugin's own commands are asked for at once, and the ones Usage Pilot
   // They answer whether or not this plugin holds the name.
   expect(said(await $.command.run({ ...COMMAND, command: 'cache', args: '' })).length > 0).toBe(true)
 })
+
+test('a look that finds the same limit figure is no new reading: the figures age, and a changed one starts the burn rate', { options: { edition: 'pro' } }, async ($, on) => {
+  const reading = { tokens: 100_000, weekly: 40, resetsAt: NOW + 72 * HOUR }
+  const { clock } = world(on, new Map(), {}, { usage: () => reading })
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  await clock.advance(3_500)
+  const pro = async (args: string) => said(await $.command.run({ ...COMMAND, command: 'usage-pro', args }))
+  expect((await pro('freshness')).includes('Limits and context size: current')).toBe(true)
+  // Twenty minutes of looking every ten seconds, with no request made: the reading is as old as that, and says so.
+  await clock.advance(20 * 60_000)
+  expect(/Limits and context size: stale, 20m[^\n]* old/.test(await pro('freshness'))).toBe(true)
+  // A request raises the figure: that is a reading, and with the one from the start it makes a rate.
+  reading.weekly = 44
+  await clock.advance(30_000)
+  expect((await pro('freshness')).includes('Limits and context size: current')).toBe(true)
+  const stats = await $.ui.mount({ ...pane, surface: 'desktop' })
+  expect((await stats.find({ text: /Burn rate ≈ 1[12]\.\d%\/h/ })) !== undefined).toBe(true)
+  await stats.unmount()
+})
