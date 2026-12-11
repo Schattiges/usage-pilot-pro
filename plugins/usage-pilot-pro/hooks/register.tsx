@@ -123,8 +123,9 @@ import {
   withMetrics,
 } from './lab'
 import type { LogEntry, Note, Progress, Scope, Seen, Task } from './lab'
-import { asForeign, providerLines, providerName } from './providers'
-import type { LocalProvider } from './providers'
+import { asForeign, providerLines, providerName, shareOf, withShared } from './providers'
+import type { LocalProvider, SharedUsage } from './providers'
+import { endingOffers, parsePlans, planLine, planLines, priceAt } from './plans'
 import { exportReport, scanProviderFiles } from './provider-files'
 import type { Lang } from './i18n'
 import {
@@ -286,7 +287,7 @@ const LINK_KEY = 'sync-link'
 /** The tool Claude reads the usage with where a person asks in words, as in Cowork. */
 const REPORT_TOOL = 'mcp__usage-pilot-pro__usage_report'
 /** The version a device file names where the manifest cannot be read. */
-const VERSION = '2.0.0-alpha.3'
+const VERSION = '2.0.0-alpha.4'
 const CONTINUE = 'Continue this work from the handoff a previous chat wrote:\n\n'
 
 /** One handoff as the list keeps it: when, where, how good, and which chats it joins. Never its text. */
@@ -552,6 +553,7 @@ export const register: Register = (on, options) => {
     budgetRollover: options.budgetRollover === true,
     sessionBudgetUsd: Math.max(0, Number(options.sessionBudgetUsd ?? 0) || 0),
     subscriptionUsd: Math.max(0, Number(options.subscriptionUsd ?? 0) || 0),
+    plans: parsePlans(String(options.plans ?? '')),
     billingDay: Math.min(31, Math.max(1, Math.round(Number(options.billingDay ?? 1)) || 1)),
     planPrices: planPrices(String(options.planPrices ?? '20, 100, 200')),
     currency: asCurrency(options.currency, options.currencyRate),
@@ -592,6 +594,10 @@ export const register: Register = (on, options) => {
     deviceName: String(options.deviceName ?? '').trim(),
     edition: FIXED_EDITION ?? asEdition(options.edition),
   }
+  // The Claude plan written into "Plans" is the subscription price, with its offers: free now, a price later.
+  const claudePlan = opt.plans.plans.find(p => p.provider === 'claude')
+  const claudePrice = (t: number): number => (claudePlan ? priceAt(claudePlan, t).price : opt.subscriptionUsd)
+  const claudeNote = (t: number): string => (claudePlan && priceAt(claudePlan, t).until !== undefined ? `Plan: ${planLine(claudePlan, t)}` : '')
   const helperModelId = opt.helperModel === 'haiku' ? 'claude-haiku-5-5' : opt.helperModel
   const prefsSnap = JSON.stringify({ k: opt.keepWarm, p: opt.preflight, b: opt.showBand, e: opt.edition })
 
@@ -1121,12 +1127,87 @@ export const register: Register = (on, options) => {
     }
     const seal = opt.syncPassphrase ? (text: string, id: string) => sealAs(text, 'device', id) : undefined
     /** The optional parts of this device's file: each only where its category is turned on here. */
+    // ---- other providers: their logs are read by the report, and by themselves where reading is on, so what the devices share is current
+    const providerDisk = {
+      list: (path: string) => $.fs.list(path).catch(() => []),
+      read: (path: string, offset: number, length: number) => $.fs.read(path, { offset, length }),
+    }
+    const isProviderOn = (provider: LocalProvider): boolean => opt.otherProviders === provider || opt.otherProviders === 'all'
+    const providerRoot = async (provider: LocalProvider): Promise<string> => {
+      const envHome = provider === 'codex' ? await $.env.get('CODEX_HOME') : await $.env.get('GEMINI_CLI_HOME')
+      const configured = cleanPath(envHome ?? '', home)
+      if (!(configured || home)) return ''
+
+      return provider === 'codex' && configured ? configured : `${configured || home}/.${provider}`
+    }
+    const scanProvider = async (provider: LocalProvider, t: number) => {
+      const key = `${provider}-v1`
+      const held = await versioned(key)
+      const got = await scanProviderFiles(providerDisk, provider, await providerRoot(provider), t, asForeign(held.value))
+      await setIfVersion(key, got.cache, held.version).catch(quiet('providers'))
+
+      return got
+    }
+    let lastProviderScanAt = 0
+    let isProviderScanning = false
+    /** Reads the enabled providers' logs anew, at most every quarter hour and never faster than the transcripts are read. */
+    const refreshProviders = async (t: number): Promise<void> => {
+      if (opt.otherProviders === 'off' || isSafe || isSteppedBack || isProviderScanning || asEdition((await read($, prefsAtom)).edition) !== 'pro') return
+      if (lastProviderScanAt && t - lastProviderScanAt < Math.max(15 * 60_000, res().rescanMs)) return
+      isProviderScanning = true
+      lastProviderScanAt = t
+      try {
+        let hasNew = false
+        for (const provider of ['codex', 'gemini'] as LocalProvider[]) {
+          if (!isProviderOn(provider) || !(await providerRoot(provider))) continue
+          const was = JSON.stringify(shareOf(asForeign(await $.store.get(`${provider}-v1`)), t)?.rows ?? [])
+          const { cache } = await scanProvider(provider, t)
+          hasNew ||= JSON.stringify(shareOf(cache, t)?.rows ?? []) !== was
+        }
+        // New usage of another tool is news for the other devices as Claude's is.
+        if (hasNew) hasUnpublished = true
+      } finally {
+        isProviderScanning = false
+      }
+    }
+    /** What the other devices shared of a provider's usage, with each device's name. */
+    const sharedProviders = (provider: LocalProvider): { names: string[]; usage: SharedUsage[] } => {
+      const from = claudeDocs().filter(d => d.id !== me.id && !d.gone && d.extra?.providers?.[provider])
+
+      return { names: from.map(d => d.name), usage: from.map(d => d.extra?.providers?.[provider]).filter((u): u is SharedUsage => u !== undefined) }
+    }
+    const toldOffers = new Set<string>()
+    let lastOfferCheck = 0
+    /** Says when an offer on a plan is about to end: once as it comes near, once on its last day, on one device's chat each. */
+    const checkOffers = async (t: number): Promise<void> => {
+      if (opt.plans.plans.length === 0 || t - lastOfferCheck < 3_600_000) return
+      lastOfferCheck = t
+      for (const offer of endingOffers(opt.plans.plans, t)) {
+        if (toldOffers.has(offer.key)) continue
+        toldOffers.add(offer.key)
+        let isNew = false
+        await change<string[]>('offers-told', held => {
+          const list = Array.isArray(held) ? held.filter((x): x is string => typeof x === 'string') : []
+          isNew = !list.includes(offer.key)
+
+          return isNew ? [...list, offer.key].slice(-24) : list
+        }).catch(quiet('plans'))
+        if (isNew) say($, 'budget', offer.text, 'warning')
+      }
+    }
+
     const docExtra = async (): Promise<DocExtra> => {
       const t = await $.clock.now()
       const day = ((await $.store.get('warm-day')) ?? {}) as { day?: string; usd?: number }
       const hist = await read($, historyAtom)
       const shares = opt.syncCategories.on
       const shared = profileSettings({ ...opt, ...(await ownSettings()) })
+      // With log reading on, the numbers of the other tools go to the person's own devices as Claude's do.
+      const sharedHere: NonNullable<DocExtra['providers']> = {}
+      for (const provider of ['codex', 'gemini'] as LocalProvider[]) {
+        const mine = isProviderOn(provider) ? shareOf(asForeign(await $.store.get(`${provider}-v1`)), t) : undefined
+        if (mine) sharedHere[provider] = mine
+      }
       const snap = JSON.stringify(shared)
       let settingsAt = ((await $.store.get('settings-at')) ?? {}) as { snap?: string; at?: number }
       if (shares.has('settings') && settingsAt.snap !== snap) {
@@ -1139,6 +1220,7 @@ export const register: Register = (on, options) => {
         ...(day.day === dayKey(t) && Number(day.usd) > 0 ? { warm: { day: day.day, usd: Number(day.usd) } } : {}),
         ...(shares.has('projects') && hist?.monthProjects ? { projects: mappedProjects(hist.monthProjects, opt.projectMap.map) } : {}),
         ...(shares.has('settings') ? { settings: { at: settingsAt.at ?? t, values: shared } } : {}),
+        ...(Object.keys(sharedHere).length > 0 ? { providers: sharedHere } : {}),
         ...(shares.has('learning') ? { learning: { gaps, cal: asCalibration(await $.store.get('preflight-cal')).slice(-30).map(c => [c.at, c.predicted, c.actual, c.steps]) } } : {}),
         // Without the folder it names: a path of this computer stays here.
         ...(syncError ? { err: syncError.replace(/(sync folder) .*$/, '$1').slice(0, 120) } : {}),
@@ -1722,6 +1804,8 @@ export const register: Register = (on, options) => {
       await coolingCheck(t)
       if (t - lastScanAt > res().rescanMs) later(runScan)
       else if (isSyncDue(t)) later(sync)
+      if (hasScanned && opt.otherProviders !== 'off') later(() => refreshProviders(t))
+      await checkOffers(t).catch(quiet('plans'))
       await saveLedger()
       if (surface === 'terminal') {
         const l = await read($, liveAtom)
@@ -2448,10 +2532,7 @@ export const register: Register = (on, options) => {
       }
       if (name === 'providers') {
         const [source = ''] = words.toLowerCase().split(/\s+/)
-        const disk = {
-          list: (path: string) => $.fs.list(path).catch(() => []),
-          read: (path: string, offset: number, length: number) => $.fs.read(path, { offset, length }),
-        }
+        const disk = providerDisk
         const chatGptHelp = '/usage-pro providers export <folder or JSON file of a ChatGPT, claude.ai or Gemini (Google Takeout) data export>'
         // One reader for every chat export: the kind is told from the content, so each of these names leads to it.
         if (['export', 'chatgpt', 'claude', 'claudeai', 'takeout'].includes(source)) {
@@ -2473,24 +2554,25 @@ export const register: Register = (on, options) => {
         const local: LocalProvider[] = ['codex', 'gemini']
         for (const provider of local) {
           if (source && provider !== source) continue
-          const envHome = provider === 'codex' ? await $.env.get('CODEX_HOME') : await $.env.get('GEMINI_CLI_HOME')
-          const configured = cleanPath(envHome ?? '', home)
-          const root = provider === 'codex' && configured ? configured : `${configured || home}/.${provider}`
-          if (opt.otherProviders !== provider && opt.otherProviders !== 'all') {
+          const root = await providerRoot(provider)
+          const others = sharedProviders(provider)
+          const plan = opt.plans.plans.find(p => p.provider === (provider === 'codex' ? 'chatgpt' : 'gemini'))
+          if (!isProviderOn(provider)) {
             // Only whether the folder is there is looked at: no log is opened while reading is off.
-            const isThere = (configured || home) ? await $.fs.exists(provider === 'codex' ? `${root}/sessions` : `${root}/tmp`).catch(() => false) : false
+            const isThere = root ? await $.fs.exists(provider === 'codex' ? `${root}/sessions` : `${root}/tmp`).catch(() => false) : false
             lines.push(`${providerName(provider)} log reading is off. Set "Other providers" to ${provider} or all to enable it.${isThere ? ` ${providerName(provider)} keeps logs on this computer, so there is usage to show.` : ''}`)
+            // What the other devices read and shared is shown all the same.
+            if (others.usage.length > 0) lines.push(...providerLines(provider, withShared({ v: 1, files: {} }, others.usage), t, priceOf, '', others.names, false))
+            if (plan && others.usage.length > 0) lines.push(`Plan: ${planLine(plan, t)}`)
             continue
           }
-          if (!(configured || home)) {
+          if (!root) {
             lines.push(`${providerName(provider)}: the local home directory is unavailable.`)
             continue
           }
-          const key = `${provider}-v1`
-          const held = await versioned(key)
-          const { cache, note } = await scanProviderFiles(disk, provider, root, t, asForeign(held.value))
-          await setIfVersion(key, cache, held.version).catch(quiet('providers'))
-          lines.push(...providerLines(provider, cache, t, priceOf, note))
+          const { cache, note } = await scanProvider(provider, t)
+          lines.push(...providerLines(provider, withShared(cache, others.usage), t, priceOf, note, others.names))
+          if (plan) lines.push(`Plan: ${planLine(plan, t)}`)
         }
         if (!source || source === 'sync') {
           if (source && !external.length) lines.push('No device files for other providers are available in the sync place.')
@@ -3816,8 +3898,9 @@ export const register: Register = (on, options) => {
     word === 'today' ? [hist.today, 'today'] : word === 'week' ? [hist.week, 'this week'] : word === 'all' ? [hist.total, 'all time'] : [hist.month, 'this month']
 
   topic('roi', 'what this billing period is worth against your plan', f =>
-    f.hist ? roiLines(f.hist, f.t, opt.subscriptionUsd, opt.billingDay, opt.planPrices, f.isEverywhere) : NO_HISTORY,
+    f.hist ? roiLines(f.hist, f.t, claudePrice(f.t), opt.billingDay, opt.planPrices, f.isEverywhere, claudeNote(f.t)) : NO_HISTORY,
   )
+  topic('plans', 'your plans by provider, with the offers on them (a free week, a cheaper start) and when each ends', f => planLines(opt.plans.plans, opt.plans.errors, f.t))
   topic('whatif', 'the same tokens at other prices: whatif [today|week|month|all]', f => (f.hist ? whatIfLines(...span(f.hist, f.args.trim())) : NO_HISTORY))
   topic('split', 'where the cost went: output, cache reads, cache writes, input', f =>
     f.hist ? [...splitLines(f.hist.split?.month, 'this month'), ...splitLines(f.hist.split?.total, 'all time')] : NO_HISTORY,
@@ -4484,7 +4567,8 @@ export const register: Register = (on, options) => {
         monthlyBudget: monthBudget(allHist ?? hist, opt.monthlyBudgetUsd, opt.budgetRollover).budget,
         keepWarmMinutes: opt.keepWarmMinutes,
         cfg: {
-          subscriptionUsd: opt.subscriptionUsd,
+          subscriptionUsd: claudePrice(t || Date.now()),
+          planNote: claudeNote(t || Date.now()),
           billingDay: opt.billingDay,
           planPrices: opt.planPrices,
           reservePercent: opt.reservePercent,

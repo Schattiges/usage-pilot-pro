@@ -208,6 +208,75 @@ export function parseGemini(text: string, isJsonl: boolean): ForeignAgg | undefi
   return agg
 }
 
+// ------------------------------------------------------------ shared with the other devices
+
+/** What a device tells the others of one provider's usage here: the hour rows of its logs added up, and the limits last seen. No file, no path. */
+export type SharedUsage = { at: number; models: string[]; rows: number[][]; limits?: ForeignLimits }
+
+const SHARED_DAYS = 31
+const SHARED_ROWS = 1_500
+
+/** Adds up every log of a provider into one list of hour rows for the last 31 days, newest kept where there are too many. */
+export function shareOf(cache: ForeignCache, now: number): SharedUsage | undefined {
+  const out: SharedUsage = { at: now, models: [], rows: [] }
+  const index = new Map<string, number[]>()
+  const from = Math.floor((now - SHARED_DAYS * DAY) / HOUR)
+  for (const a of Object.values(cache.files)) {
+    if (a.limits && (!out.limits || a.limits.at > out.limits.at)) out.limits = a.limits
+    for (const r of a.rows) {
+      const hour = r[0] ?? 0
+      if (hour < from || hour > Math.floor(now / HOUR)) continue
+      const model = a.models[r[1] ?? 0] ?? 'unknown'
+      let m = out.models.indexOf(model)
+      if (m < 0) m = out.models.push(model) - 1
+      const key = `${hour}:${m}`
+      let row = index.get(key)
+      if (!row) {
+        row = [hour, m, 0, 0, 0, 0, 0, 0, 0]
+        index.set(key, row)
+        out.rows.push(row)
+      }
+      for (let i = 2; i < 9; i++) row[i] = (row[i] ?? 0) + (r[i] ?? 0)
+    }
+  }
+  if (out.rows.length === 0 && !out.limits) return undefined
+  out.rows = out.rows.sort((a, b) => (a[0] ?? 0) - (b[0] ?? 0)).slice(-SHARED_ROWS)
+
+  return out
+}
+
+const sharedWindow = (x: unknown): ForeignWindow | undefined => {
+  const w = record(x)
+  if (!w || typeof w.used !== 'number' || !Number.isFinite(w.used)) return undefined
+
+  return { used: Math.max(0, Math.min(100, w.used)), minutes: Math.min(num(w.minutes), 525_600), resetsAt: num(w.resetsAt) }
+}
+
+/** Another device's file is read as untrusted: numbers that are numbers, model names of the plain kind, and no more rows than a device sends. */
+export function asShared(x: unknown): SharedUsage | undefined {
+  const u = record(x)
+  if (!u || !Array.isArray(u.models) || !Array.isArray(u.rows)) return undefined
+  const models = u.models.slice(0, 60).map(modelOf)
+  const rows = (u.rows as unknown[])
+    .filter((r): r is number[] => Array.isArray(r) && r.length >= 8 && r.length <= 9 && r.every(n => typeof n === 'number' && Number.isFinite(n) && n >= 0) && (r[1] ?? 0) < models.length && Number.isInteger(r[1]))
+    .slice(-SHARED_ROWS)
+  const l = record(u.limits)
+  const primary = sharedWindow(l?.primary)
+  const secondary = sharedWindow(l?.secondary)
+  const limits = l && (primary || secondary) ? { at: num(l.at), ...(primary ? { primary } : {}), ...(secondary ? { secondary } : {}) } : undefined
+  if (rows.length === 0 && !limits) return undefined
+
+  return { at: num(u.at), models, rows, ...(limits ? { limits } : {}) }
+}
+
+/** This device's logs with what the other devices shared, each device as one more log: the report sums them alike. */
+export function withShared(cache: ForeignCache, others: readonly SharedUsage[]): ForeignCache {
+  const files: Record<string, ForeignAgg> = { ...cache.files }
+  for (const [i, u] of others.entries()) files[`device:${i}`] = { size: 0, at: 0, ids: [], models: u.models, rows: u.rows, ...(u.limits ? { limits: u.limits } : {}) }
+
+  return { v: 1, files }
+}
+
 /** Which chat export a file is: ChatGPT's, claude.ai's, or Google Takeout's Gemini activity. */
 export type ExportKind = 'chatgpt' | 'claude' | 'gemini'
 /** `chars` is the length of the visible text, kept as a number only; the text itself is never kept. */
@@ -362,7 +431,7 @@ const windowLine = (name: string, w: ForeignWindow | undefined, now: number): st
 export type LocalProvider = 'codex' | 'gemini'
 export const providerName = (provider: LocalProvider): string => provider === 'codex' ? 'Codex' : 'Gemini CLI'
 
-export function providerLines(provider: LocalProvider, cache: ForeignCache, now: number, priceOf: PriceOf, note: string): string[] {
+export function providerLines(provider: LocalProvider, cache: ForeignCache, now: number, priceOf: PriceOf, note: string, others: readonly string[] = [], isLocal = true): string[] {
   const name = providerName(provider)
   const aggs = Object.values(cache.files)
   if (aggs.length === 0) return [`${name}: no usage found in its logs of the last 35 days.${note ? ` ${note}` : ''}`]
@@ -391,7 +460,7 @@ export function providerLines(provider: LocalProvider, cache: ForeignCache, now:
   }
   const lines = sums.month.req === 0
     ? [`${name}: no usage in the last 30 days.${note ? ` ${note}` : ''}`]
-    : [`**${name}** (read from its own logs on this computer; last used ${dayKey(last)})`, `Today: ${figures(sums.today)}`, `7 days: ${figures(sums.week)}`, `30 days: ${figures(sums.month)}`]
+    : [`**${name}** (${isLocal ? `read from its own logs on this computer${others.length > 0 ? ` and shared by ${others.join(', ')}` : ''}` : `shared by ${others.join(', ')}; this computer reads no ${name} logs`}; last used ${dayKey(last)})`, `Today: ${figures(sums.today)}`, `7 days: ${figures(sums.week)}`, `30 days: ${figures(sums.month)}`]
   for (const [model, s] of [...models].sort((a, b) => b[1].req - a[1].req).slice(0, 6)) lines.push(`${model}: ${figures(s)}`)
   if (limits) {
     const age = now - limits.at

@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.0.0-alpha.4
+
+Other providers sync by themselves, and plans carry their offers.
+
+### Added
+
+- Other providers sync by themselves. With **Other providers** on, Codex and Gemini CLI logs are read about every quarter hour without a command, and with device sync on each device's numbers (hour rows of token counts, model names, the limits Codex last reported) go into its device file. `/usage-pro providers` sums them across devices and names where they came from, also on a device that reads no such logs itself. What another device sends is read as untrusted.
+- Plans by provider, with the offers on them: the setting **Plans** (`Claude Pro=20, free until 2026-12-18; ChatGPT=20, 10 until 2027-03-01; Gemini=free`), the report `/usage-pro plans`, a notice three days before an offer ends and on its last day, the plan named in `providers`, and `roi` held against the price in force (a free plan is said to be free, not missing).
+
+### Known gaps
+
+- No online source is read for ChatGPT or Gemini: neither offers an account's usage to a tool like this one. What is shown comes from their own tools' logs on your computers and from data exports.
+- The setting **Plans** is not among the settings a device offers to the others: it is set on each device.
+
 ## 2.0.0-alpha.3
 
 Other providers beside Claude, and what a third review found.

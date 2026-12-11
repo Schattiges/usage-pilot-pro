@@ -1,6 +1,6 @@
 {
   "name": "usage-pilot-pro",
-  "version": "2.0.0-alpha.3",
+  "version": "2.0.0-alpha.4",
   "description": "Usage Pilot Pro, the full edition: live limits and cache timer, cost per reply, what each of your devices used, token and cost stats, keep-warm, preflight, handoff, plus insights, over seventy local reports, routing, a request and tool log, backups, profiles and diagnostics. Made for strong computers. Imports your history from Usage Pilot.",
   "author": {
     "name": "Schattiges"
@@ -143,6 +143,12 @@
       "title": "Subscription price (USD a period)",
       "description": "What your Claude plan costs per billing period. Usage Pilot Pro then shows what the period's usage would have cost at API prices against it. 0 to leave it out.",
       "default": 0
+    },
+    "plans": {
+      "type": "string",
+      "title": "Plans",
+      "description": "Your plans by provider, with any offer on them: a name, its usual price per billing period, then each offer as a price (or free) and the last day it holds. Example: Claude Pro=20, free until 2026-12-18; ChatGPT=20, 10 until 2027-03-01; Gemini=free. A Claude plan here takes the place of \"Subscription price\". /usage-pro plans shows them, and a notice comes three days before an offer ends and on its last day. Nothing is looked up online.",
+      "default": ""
     },
     "billingDay": {
       "type": "number",
@@ -466,7 +472,7 @@
     "otherProviders": {
       "type": "string",
       "title": "Other providers",
-      "description": "Select local session logs for /usage-pro providers: Codex, Gemini CLI, both (all) or neither (off). Reports retain numeric usage, model names and available Codex limit snapshots. Data exports (ChatGPT, claude.ai, Gemini Takeout) need no setting: they are selected in the command.",
+      "description": "Reads the session logs other AI tools keep on this computer: Codex, Gemini CLI, both (all) or neither (off). Once on, they are read by themselves about every quarter hour, shown by /usage-pro providers, and their token counts and model names go to your other devices with the device sync (never a message). Data exports (ChatGPT, claude.ai, Gemini Takeout) need no setting: they are selected in the command.",
       "default": "off",
       "options": [
         "off",

@@ -11,6 +11,7 @@ import { asEnvelope, openText } from './crypt'
 import type { Envelope, KeyRing } from './crypt'
 import { dayKey, daysBefore, hash, usd, windowHolds } from './fmt'
 import { ratesFor } from './pricing'
+import { asShared } from './providers'
 import { addBucket, addRow, cleanRows, emptyBucket, merger, windowStarts } from './scan'
 import type { FileAgg, Rows, ScanCache, Windows } from './scan'
 
@@ -350,6 +351,14 @@ export function asExtra(x: unknown): DocExtra | undefined {
       .filter((c): c is number[] => Array.isArray(c) && c.length === 4 && c.every(n => typeof n === 'number' && Number.isFinite(n) && n >= 0) && c[1] > 0 && c[2] > 0)
       .slice(-30)
     out.learning = { gaps: learning.gaps.filter((g): g is number => typeof g === 'number' && Number.isFinite(g) && g > 0 && g < 30 * DAY).slice(-60), ...(cal.length > 0 ? { cal } : {}) }
+  }
+  if (typeof e.providers === 'object' && e.providers !== null) {
+    const providers: NonNullable<DocExtra['providers']> = {}
+    for (const name of ['codex', 'gemini']) {
+      const shared = asShared((e.providers as Record<string, unknown>)[name])
+      if (shared) providers[name] = shared
+    }
+    if (Object.keys(providers).length > 0) out.providers = providers
   }
   if (typeof e.err === 'string' && e.err) out.err = e.err.replace(/[^\w .,:()'-]/g, '').slice(0, 120)
 

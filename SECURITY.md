@@ -6,7 +6,7 @@ Please report a vulnerability privately, through the repository's **Security →
 
 ## What this plugin can reach
 
-- **Files on this computer:** Claude Code's transcripts, the plugin's store, and files you ask it to write under the Claude configuration folder. The provider report reads enabled Codex or Gemini CLI logs and explicitly selected ChatGPT JSON exports. It extracts usage metadata locally, keeps no prompt or reply text, and makes no provider requests.
+- **Files on this computer:** Claude Code's transcripts, the plugin's store, and files you ask it to write under the Claude configuration folder. The provider report reads enabled Codex or Gemini CLI logs and explicitly selected ChatGPT JSON exports. It extracts usage metadata locally, keeps no prompt or reply text, and makes no provider requests. With device sync on, the token counts and model names read from Codex and Gemini CLI logs go into this device's sync file with Claude's.
 - **The network:** `api.github.com` only, and only once you set a token for device sync. Nothing else is declared in the manifest, and there is no telemetry. `/usage-help network` says what leaves the computer with your settings as they are.
 - **Model calls:** keep-warm pings, preflight, auto effort, handoffs and routing that changes a request, each only when turned on or asked for. `/usage-stop` holds all of them, in every open chat.
 

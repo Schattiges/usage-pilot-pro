@@ -42,7 +42,7 @@ test('what a plan is worth is the period at API prices against its price, and la
   expect(lines[2]).toBe('The same period against other prices: $20.0 → 22.5× · $200.0 → 2.3×. A cheaper plan also has lower limits, which this cannot see.')
   expect(lines[3]).toBe('API-equivalent value, worked out from token counts: not what you were billed, and a plan is not priced by tokens.')
   // With no price set it says how to set one, and never invents one.
-  expect(roiLines(hist, at(2026, 12, 10), 0, 1, [], false)[1]).toBe('Set "Subscription price" in the plugin settings to see what your plan is worth against this.')
+  expect(roiLines(hist, at(2026, 12, 10), 0, 1, [], false)[1]).toBe('Set "Subscription price" or "Plans" in the plugin settings to see what your plan is worth against this.')
 })
 
 test('the summary counts the billing period and shares each cost out by price class (03.02, 03.10)', async () => {

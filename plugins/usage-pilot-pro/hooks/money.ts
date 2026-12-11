@@ -56,7 +56,7 @@ export function planPrices(text: string): number[] {
   return [...new Set(text.split(/[,;\s]+/).map(Number).filter(n => Number.isFinite(n) && n > 0 && n < 100_000))].slice(0, 6)
 }
 
-export function roiLines(hist: History, now: number, price: number, billingDay: number, compare: readonly number[], isEverywhere: boolean): string[] {
+export function roiLines(hist: History, now: number, price: number, billingDay: number, compare: readonly number[], isEverywhere: boolean, planNote = ''): string[] {
   const period = billingPeriod(now, billingDay)
   // A history summed for another period (the period just turned, or the billing day changed) is not shown under this one's name.
   if (hist.period && hist.period.start !== period.start) return [`A new billing period began on ${dayKey(period.start)}: its figures follow once the history has been read again (a few minutes at most).`]
@@ -71,9 +71,13 @@ export function roiLines(hist: History, now: number, price: number, billingDay: 
       `Your plan costs ${usd(price)} a period: that usage is ${r.multiple.toFixed(1)}× its price so far` +
         (period.elapsedDays >= 0.5 ? `, and about ${r.projectedMultiple.toFixed(1)}× (${usd(r.projected)}) by the end at this pace.` : '.'),
     )
+  } else if (planNote) {
+    // Free for now (a trial, an offer): there is no price to hold the usage against, and that is said.
+    lines.push(`Your plan costs nothing now: that usage is what the offer is worth to you so far.`)
   } else {
-    lines.push('Set "Subscription price" in the plugin settings to see what your plan is worth against this.')
+    lines.push('Set "Subscription price" or "Plans" in the plugin settings to see what your plan is worth against this.')
   }
+  if (planNote) lines.push(planNote)
   const others = compare.filter(p => p !== price)
   if (others.length > 0) {
     lines.push(`The same period against other prices: ${others.map(p => `${usd(p)} → ${(spent / p).toFixed(1)}×`).join(' · ')}. A cheaper plan also has lower limits, which this cannot see.`)

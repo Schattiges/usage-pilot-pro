@@ -63,7 +63,7 @@ export function networkLines(f: NetworkFacts): string[] {
       : f.target === 'gist'
         ? `Device sync: ${on(true)}, to a private GitHub gist (api.github.com) with the token from the secret setting.`
         : `Device sync: off${f.hasToken ? ' (a token is set but not used here)' : ''}.`,
-    `What a device file holds: hourly token counts and costs per model, and the device's name. No prompts, no replies, no file paths, no project names, no token. More goes in only where you turned it on in "Sync: what to share".${f.isEncrypted ? ' It is encrypted with your passphrase before it is written.' : ' Set a sync passphrase to encrypt it.'}`,
+    `What a device file holds: hourly token counts and costs per model, and the device's name. No prompts, no replies, no file paths, no project names, no token. With "Other providers" on, the same kind of counts for Codex and Gemini CLI go with it. More goes in only where you turned it on in "Sync: what to share".${f.isEncrypted ? ' It is encrypted with your passphrase before it is written.' : ' Set a sync passphrase to encrypt it.'}`,
     'Prices are a table inside the plugin; no price or exchange rate is looked up online.',
   ]
 }

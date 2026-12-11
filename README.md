@@ -4,7 +4,7 @@ The successor to Usage Pilot, a mod for Claude Code: live limits and cache timer
 
 [![CI](https://github.com/Schattiges/usage-pilot-pro/actions/workflows/ci.yml/badge.svg)](https://github.com/Schattiges/usage-pilot-pro/actions/workflows/ci.yml)
 
-**Status: pre-release (`2.0.0-alpha.3`).** Counting, reports, import and sync are covered by the native test suite and were run against real transcripts. What needs a signed-in session (a turn's cost as it happens, preflight, handoff, keep-warm pings, routing that changes a request) and what is drawn (the bar, the panes) is tested with the engine's test kit and has not yet had long real use. See [Known gaps](CHANGELOG.md#known-gaps) and [SECURITY.md](SECURITY.md).
+**Status: pre-release (`2.0.0-alpha.4`).** Counting, reports, import and sync are covered by the native test suite and were run against real transcripts. What needs a signed-in session (a turn's cost as it happens, preflight, handoff, keep-warm pings, routing that changes a request) and what is drawn (the bar, the panes) is tested with the engine's test kit and has not yet had long real use. See [Known gaps](CHANGELOG.md#known-gaps) and [SECURITY.md](SECURITY.md).
 
 ## The two editions
 
@@ -23,7 +23,8 @@ The successor to Usage Pilot, a mod for Claude Code: live limits and cache timer
 | Request, tool and subagent log (numbers and names only) | | yes |
 | Accounts told apart, backups, named profiles, diagnostics | | yes |
 | Your own metrics, rules, notes and task list | | yes |
-| Other providers shown apart: Codex, Gemini CLI, exports from ChatGPT, claude.ai and Gemini | | yes |
+| Other providers shown apart and synced across devices: Codex, Gemini CLI, exports from ChatGPT, claude.ai and Gemini | | yes |
+| Plans by provider with offers (a free week, a cheaper start) and a notice before one ends | notice | yes |
 | Made for | weak laptops | strong computers |
 | Looks at limits and the cache clock | every 30 s | every 10 s |
 | Reads the transcripts again by itself | every 30 min, in small steps | every 5 min |
@@ -46,7 +47,7 @@ Both editions:
 Pro only:
 
 - `/usage-pro` lists every report; `/usage-pro <report>` shows one, and `/usage-pro search <word>` finds one. No report asks a model. By area:
-  - Money: `roi`, `whatif`, `split`, `pace`, `budgets`, `resets`, `untracked`, `forecast [project]`, `accounts`.
+  - Money: `roi`, `plans`, `whatif`, `split`, `pace`, `budgets`, `resets`, `untracked`, `forecast [project]`, `accounts`.
   - Cache: `cache`, `timeline`, `warm`, `switch`, `simulate 10m 2h`, `backtest`.
   - Routing: `routing [why|history|perf|savings|escalate|hold|resume|reset]`, `task`, `parallel`, `project`, `rate good|bad`.
   - Context and prompts: `context`, `contextdiff`, `contextmap`, `compactions`, `handoffs`, `prompt <text>`, `preflight`, `template`, `where`.
@@ -65,7 +66,7 @@ A GitHub token for device sync goes into the plugin setting **Device sync: GitHu
 Everything is counted from files already on this computer, and every report is arithmetic on those counts. There is no telemetry. `/usage-help network` says, for your settings as they are, what goes where.
 
 - **Kept here:** token counts and costs by hour, model and project folder; in Pro also, per request and tool call, its time, model, size and duration. Never a prompt, a reply or a tool's input. What you write yourself (handoffs, notes, templates, the task list) is kept because you asked, with likely credentials taken out first.
-- **Device sync (off until you set it up):** one file per device with hourly token counts and costs per model and the device's name. More goes in only where you name it in **Sync: what to share**: this month's totals of the projects you mapped to a label, settings without secrets, and what was learned as numbers (the lengths of your breaks, and how far preflight estimates were off).
+- **Device sync (off until you set it up):** one file per device with hourly token counts and costs per model and the device's name; with **Other providers** on, the same kind of counts for Codex and Gemini CLI. More goes in only where you name it in **Sync: what to share**: this month's totals of the projects you mapped to a label, settings without secrets, and what was learned as numbers (the lengths of your breaks, and how far preflight estimates were off).
 - **Model calls the plugin makes itself:** keep-warm pings, preflight checks, auto effort and handoffs, each only when you turned it on or asked. `/usage-stop` holds all of them at once.
 
 ### Encryption of the device sync
@@ -91,7 +92,9 @@ Three things to know, plainly:
   The export reader tells the three kinds apart by their content. Where an export holds the text of the replies, the report adds a token figure estimated from its length (about four characters a token) and says that it is an estimate. An export has no billed tokens, costs or live quota. It is processed in memory for the report, and neither its text nor its path is kept.
 - **Other tools** can publish a device file named `usage-pilot-<id>.json` into the sync location with a provider label. `/usage-pro providers sync` shows the published request counts, tokens and cost.
 
-Local log scanning is off by default. Codex and Gemini reports read up to 48 MiB per provider per run and label partial results. They show 30 days of activity from logs on this computer, which may cover more than one provider account. Cost estimates appear only for models you priced in **Custom prices**. The export report accepts up to 48 MiB of JSON per run. No provider adapter sends a network request or keeps chat text.
+Local log scanning is off by default. Once **Other providers** is on, the logs are read by themselves about every quarter hour (never faster than the transcripts are read), and with device sync on, each device's Codex and Gemini CLI numbers go into its device file: hour rows of token counts, model names and the limits Codex last reported, encrypted like the rest where a passphrase is set. Every device then shows them summed in `/usage-pro providers` and names the devices they came from, also a device that reads no such logs itself. There is no online source to read instead: neither ChatGPT nor Gemini offers an account's usage to a tool like this one, so what is shown is what their own tools logged on your computers, and what you export.
+
+Codex and Gemini reports read up to 48 MiB per provider per run and label partial results. They show 30 days of activity from logs on this computer, which may cover more than one provider account. Cost estimates appear only for models you priced in **Custom prices**. The export report accepts up to 48 MiB of JSON per run. No provider adapter sends a network request or keeps chat text.
 
 ```json
 {
@@ -108,6 +111,21 @@ Local log scanning is off by default. Codex and Gemini reports read up to 48 MiB
 ```
 
 A device row is `[hour since 1970, index into models, requests, fresh input, output, cached input, cache writes (5 min), cache writes (1 h), cost in millionths of a dollar]`. Use `extra.provider` to identify the source.
+
+### Plans and offers
+
+A plan is not always its list price: a free week of Claude Pro, a cheaper first three months of ChatGPT, a free tier of Gemini. Write yours into the setting **Plans**, one per provider, with any offer on it as a price (or `free`) and the last day it holds:
+
+```text
+Claude Pro=20, free until 2026-12-18; ChatGPT=20, 10 until 2027-03-01; Gemini=free
+```
+
+- `/usage-pro plans` shows what each costs now, until when, what follows, and the sum now and once every offer has ended.
+- A notice comes three days before an offer ends and on its last day, so the first paid period is no surprise. It is said once, whichever of your chats sees it first.
+- A Claude plan here takes the place of **Subscription price**: `/usage-pro roi` and the Insights tab hold the period's usage against the price in force, and say so when the plan costs nothing now.
+- `/usage-pro providers` names the plan beside the provider's usage.
+
+These are the prices you wrote down. Nothing is looked up, and a plan's own limits are not known here.
 
 ## Install
 

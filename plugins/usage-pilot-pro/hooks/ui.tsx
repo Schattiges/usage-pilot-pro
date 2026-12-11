@@ -156,6 +156,7 @@ export type StatsData = {
   /** Settings the money views read. */
   cfg: {
     subscriptionUsd: number
+    planNote?: string
     billingDay: number
     planPrices: readonly number[]
     reservePercent: number
@@ -464,7 +465,7 @@ function insightsView(ui: UI, d: StatsData) {
       {paces.length > 0 && <Text bold>Pace against your limits</Text>}
       {paces.length > 0 && <Markdown text={list(paces)} />}
       {hist && <Text bold>What your plan is worth</Text>}
-      {hist && <Markdown text={list(roiLines(hist, now, d.cfg.subscriptionUsd, d.cfg.billingDay, d.cfg.planPrices, everywhere !== null))} />}
+      {hist && <Markdown text={list(roiLines(hist, now, d.cfg.subscriptionUsd, d.cfg.billingDay, d.cfg.planPrices, everywhere !== null, d.cfg.planNote))} />}
       {hist && <Text bold>Where the cost went</Text>}
       {hist && <Markdown text={list([...splitLines(hist.split?.month, 'this month'), ...whatIfLines(hist.month, 'this month').slice(1)])} />}
       <Text bold>What a turn costs here</Text>

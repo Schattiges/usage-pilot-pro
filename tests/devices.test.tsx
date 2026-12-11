@@ -2111,3 +2111,63 @@ test('a report named like something every object has is no report; parallel has 
   expect((await pro('tools range=2026-02-31')).includes('names a day the calendar does not have')).toBe(true)
   expect((await pro('tools model=opus')).includes('model= does not apply to this report')).toBe(true)
 })
+
+test(
+  'other providers are read by themselves and shared with the devices; a plan and the offer on it are told (10.25)',
+  { options: { edition: 'pro', syncFolder: '~/Drive/usage-pilot', otherProviders: 'codex', plans: 'Claude Pro=20, free until 2026-11-20; ChatGPT=20' }, timeoutMs: 60_000 },
+  async ($, on) => {
+    // The laptop read its own Codex logs and shares the numbers: 2 requests today.
+    const laptop = { ...LAPTOP, extra: { providers: { codex: { at: NOW - HOUR, models: ['gpt-x'], rows: [[H - 1, 0, 2, 4_000, 500, 1_000, 0, 100, 0]] } } } }
+    const files = new Map([
+      [TRANSCRIPT, `${reply('a', NOW - HOUR, 50_000)}\n`],
+      [CODEX, `${codexLine('r1', 10_000, 9_000, 2_000, 500)}\n`],
+      [`${DRIVE}/usage-pilot-laptop.json`, JSON.stringify(laptop)],
+    ])
+    const store = new Map<string, unknown>()
+    const { clock, toasts } = world(on, files, {}, { store })
+    const pro = async (args: string) => said(await $.command.run({ ...COMMAND, command: 'usage-pro', args }))
+    await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+    await clock.advance(3_500)
+    // No command asked for it: the timer read the Codex log.
+    for (let i = 0; i < 4; i++) await clock.advance(10_000)
+    expect(store.has('codex-v1')).toBe(true)
+    expect(JSON.stringify(store.get('codex-v1')).includes('.codex')).toBe(false)
+    // An offer three days from its end is said, once.
+    expect(toasts.filter(x => x.startsWith('Claude Pro is free for 3 more days (until 2026-11-20): after that it is $20 a period.')).length).toBe(1)
+
+    const report = await pro('providers codex')
+    expect(report.includes('**Codex** (read from its own logs on this computer and shared by Laptop; last used 2026-11-18)')).toBe(true)
+    // This computer's one request and the laptop's two.
+    expect(report.includes('Today: 3 requests · in 5.0k + 10k cached · out 2.0k + 600 reasoning')).toBe(true)
+    expect(report.includes('Plan: **ChatGPT**: $20 a period.')).toBe(true)
+    expect((await pro('plans')).includes('Together: $20 a period now, $40 a period once every offer has ended.')).toBe(true)
+    expect((await pro('roi')).includes('Your plan costs nothing now')).toBe(true)
+
+    // What this computer read goes into its own device file at the next sync: numbers and model names, no path.
+    for (let i = 0; i < 40; i++) await clock.advance(10_000)
+    const mine = [...files].find(([path, text]) => path.startsWith(`${DRIVE}/usage-pilot-`) && !path.endsWith('laptop.json') && text.includes('"providers"'))?.[1] ?? ''
+    expect(mine.includes('"codex"')).toBe(true)
+    expect(mine.includes('gpt-x')).toBe(true)
+    expect(mine.includes('.codex') || mine.includes('rollout')).toBe(false)
+    // Claude's totals hold none of it.
+    expect(said(await $.command.run({ ...COMMAND, command: 'tokens', args: '' })).includes('gpt-x')).toBe(false)
+  },
+)
+
+test('with log reading off here, what another device shared of a provider is still shown, and named as theirs', { options: { edition: 'pro', syncFolder: '~/Drive/usage-pilot' } }, async ($, on) => {
+  const laptop = { ...LAPTOP, extra: { providers: { codex: { at: NOW - HOUR, models: ['gpt-x'], rows: [[H - 1, 0, 2, 4_000, 500, 1_000, 0, 100, 0]] } } } }
+  const files = new Map([
+    [TRANSCRIPT, `${reply('a', NOW - HOUR, 50_000)}\n`],
+    [`${DRIVE}/usage-pilot-laptop.json`, JSON.stringify(laptop)],
+  ])
+  const store = new Map<string, unknown>()
+  const { clock } = world(on, files, {}, { store })
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  await clock.advance(3_500)
+  await clock.advance(100)
+  const report = said(await $.command.run({ ...COMMAND, command: 'usage-pro', args: 'providers codex' }))
+  expect(report.includes('Codex log reading is off.')).toBe(true)
+  expect(report.includes('**Codex** (shared by Laptop; this computer reads no Codex logs; last used 2026-11-18)')).toBe(true)
+  expect(report.includes('Today: 2 requests · in 4.0k + 1.0k cached · out 500 + 100 reasoning')).toBe(true)
+  expect(store.has('codex-v1')).toBe(false)
+})

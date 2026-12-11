@@ -208,6 +208,8 @@ export type DocExtra = {
   settings?: { at: number; values: Record<string, string | number | boolean> }
   /** What the device learned, as numbers: the lengths of breaks, and preflight estimates with what the turn then cost (`[at, predicted, actual, steps]`). */
   learning?: { gaps: number[]; cal?: number[][] }
+  /** What the device's other AI tools used (Codex, Gemini CLI), by provider: hour rows of token counts as their own logs hold them, and the limits last seen. Shown apart from Claude's usage. */
+  providers?: Record<string, { at: number; models: string[]; rows: number[][]; limits?: { at: number; primary?: { used: number; minutes: number; resetsAt: number }; secondary?: { used: number; minutes: number; resetsAt: number } } }>
   /** The last sync error the device saw, in a few plain words. */
   err?: string
 }
