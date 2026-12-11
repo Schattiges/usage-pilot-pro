@@ -42,6 +42,8 @@ jobs:
         run: npm install --global @anthropic-ai/claude-code@${{ env.CLAUDE_CODE_VERSION }}
       - name: The published plugins match the source
         run: node scripts/make-plugins.mjs --check
+      - name: The Codex MCP servers answer
+        run: node scripts/check-mcp.mjs
       - name: The manifest, the plugins and the changelog agree on the version
         run: node scripts/release-notes.mjs --check
       - name: Validate the source

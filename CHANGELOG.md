@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Usage Pilot Lite and Pro for Codex: the plugins `usage-pilot-lite-codex` and `usage-pilot-pro-codex` in a Codex marketplace (`.agents/plugins/marketplace.json`), installed with `codex plugin marketplace add Schattiges/usage-pilot-pro`. Each is a local MCP server without dependencies and a skill. Lite answers `usage_summary` (Claude Code today, week, month and all time; Codex's own tokens and its last reported limits); Pro adds `usage_breakdown`, `provider_usage` and `export_usage`. The server reuses `hooks/fmt.ts`, `pricing.ts`, `scan.ts`, `providers.ts` and `provider-files.ts`, turned into JavaScript by `scripts/make-plugins.mjs`, so the figures match the Claude plugins. It only reads and makes no network request. The same server runs in other MCP clients (Gemini CLI, Cursor, VS Code).
+- `scripts/check-mcp.mjs` starts both servers as Codex does against made-up homes and checks each edition's tools; CI runs it.
+
+### Known gaps
+
+- Codex draws nothing for a plugin: no bar, pane, cache timer or notices there, and no device sync, keep-warm, preflight, handoff or routing. Claude rate limits are not known outside Claude Code.
+- ChatGPT in the browser or on the phone cannot run a local server.
+
 ## 2.0.0-alpha.4
 
 Other providers sync by themselves, and plans carry their offers.

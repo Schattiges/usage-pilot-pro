@@ -1,0 +1,37 @@
+{
+  "name": "usage-pilot-pro-codex",
+  "version": "2.0.0-alpha.4",
+  "description": "Usage Pilot Pro for Codex and other MCP clients: Claude Code and Codex usage, cost and limits from the files on this computer, with tables by day, week, month, model, project and session, Gemini CLI logs, and ChatGPT, claude.ai and Google Takeout exports. Reads only; no network.",
+  "author": {
+    "name": "Schattiges"
+  },
+  "homepage": "https://github.com/Schattiges/usage-pilot-pro",
+  "repository": "https://github.com/Schattiges/usage-pilot-pro",
+  "license": "MIT",
+  "keywords": [
+    "tokens",
+    "usage",
+    "limits",
+    "cost",
+    "codex",
+    "claude"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Usage Pilot Pro",
+    "shortDescription": "AI usage, cost and limits, in depth",
+    "longDescription": "Usage Pilot Pro for Codex and other MCP clients: Claude Code and Codex usage, cost and limits from the files on this computer, with tables by day, week, month, model, project and session, Gemini CLI logs, and ChatGPT, claude.ai and Google Takeout exports. Reads only; no network.",
+    "developerName": "Schattiges",
+    "category": "Productivity",
+    "capabilities": [
+      "Read"
+    ],
+    "websiteURL": "https://github.com/Schattiges/usage-pilot-pro",
+    "defaultPrompt": [
+      "How much did I use today?"
+    ],
+    "composerIcon": "./assets/icon.png",
+    "logo": "./assets/icon.png"
+  }
+}

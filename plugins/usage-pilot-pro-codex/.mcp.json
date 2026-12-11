@@ -1,0 +1,23 @@
+{
+  "mcpServers": {
+    "usage-pilot-pro": {
+      "command": "node",
+      "args": [
+        "./server/server.mjs"
+      ],
+      "cwd": ".",
+      "env": {
+        "USAGE_PILOT_EDITION": "pro"
+      },
+      "env_vars": [
+        "HOME",
+        "USERPROFILE",
+        "CODEX_HOME",
+        "CLAUDE_CONFIG_DIR",
+        "GEMINI_CLI_HOME"
+      ],
+      "startup_timeout_sec": 20,
+      "tool_timeout_sec": 120
+    }
+  }
+}

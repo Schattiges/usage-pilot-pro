@@ -39,6 +39,7 @@ All registrations are in `hooks/register.tsx`. Search by exact name.
 - `/usage-setup`, `/usage-help` and `/usage-notices` run in both editions.
 - Pro only, registered while Pro runs: `/usage-pro` (one command, about seventy reports as topics), `/usage-profile`, `/usage-diagnostics`.
 - `usage_report` is the usage-report tool registered for Cowork. Search `REPORT_TOOL` or `tool.run` for the implementation. Use a fixture to verify it.
+- Codex and other MCP clients: `codex/server.mjs` (stdio MCP server, tools `usage_summary`, `usage_breakdown`, `provider_usage`, `export_usage`) and `codex/SKILL.md`. `scripts/make-plugins.mjs` turns `hooks/fmt|pricing|scan|providers|provider-files.ts` into `server/lib/*.mjs` and writes `plugins/usage-pilot-{lite,pro}-codex` and `.agents/plugins/marketplace.json`. Check with `node scripts/check-mcp.mjs`.
 
 ### Planning IDs
 

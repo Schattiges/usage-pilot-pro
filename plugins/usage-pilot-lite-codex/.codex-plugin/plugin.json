@@ -1,0 +1,37 @@
+{
+  "name": "usage-pilot-lite-codex",
+  "version": "2.0.0-alpha.4",
+  "description": "Usage Pilot Lite for Codex and other MCP clients: Claude Code and Codex usage, cost and the limits Codex last reported, from the files on this computer. Reads only; no network.",
+  "author": {
+    "name": "Schattiges"
+  },
+  "homepage": "https://github.com/Schattiges/usage-pilot-pro",
+  "repository": "https://github.com/Schattiges/usage-pilot-pro",
+  "license": "MIT",
+  "keywords": [
+    "tokens",
+    "usage",
+    "limits",
+    "cost",
+    "codex",
+    "claude"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Usage Pilot Lite",
+    "shortDescription": "AI usage, cost and limits at a glance",
+    "longDescription": "Usage Pilot Lite for Codex and other MCP clients: Claude Code and Codex usage, cost and the limits Codex last reported, from the files on this computer. Reads only; no network.",
+    "developerName": "Schattiges",
+    "category": "Productivity",
+    "capabilities": [
+      "Read"
+    ],
+    "websiteURL": "https://github.com/Schattiges/usage-pilot-pro",
+    "defaultPrompt": [
+      "How much did I use today?"
+    ],
+    "composerIcon": "./assets/icon.png",
+    "logo": "./assets/icon.png"
+  }
+}

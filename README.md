@@ -1,6 +1,6 @@
 # Usage Pilot Pro and Usage Pilot Lite
 
-The successor to Usage Pilot, a mod for Claude Code: live limits and cache timer, cost per reply, what each of your devices used, token and cost stats, keep-warm, preflight and handoff. It comes as two plugins from one source: **Usage Pilot Lite** (`usage-pilot-lite`), the small edition, and **Usage Pilot Pro** (`usage-pilot-pro`), with everything. It is maintained by Schattiges.
+The successor to Usage Pilot, a mod for Claude Code: live limits and cache timer, cost per reply, what each of your devices used, token and cost stats, keep-warm, preflight and handoff. It comes as two plugins from one source: **Usage Pilot Lite** (`usage-pilot-lite`), the small edition, and **Usage Pilot Pro** (`usage-pilot-pro`), with everything. Both run in Claude Code and Cowork, and both come for [Codex and other MCP clients](#codex-chatgpt-and-other-mcp-clients) too. It is maintained by Schattiges.
 
 [![CI](https://github.com/Schattiges/usage-pilot-pro/actions/workflows/ci.yml/badge.svg)](https://github.com/Schattiges/usage-pilot-pro/actions/workflows/ci.yml)
 
@@ -150,7 +150,7 @@ Then start a new chat. The bar appears above the prompt, and the plugin says onc
 1. `/usage-setup` is a short setup you can skip; `/usage-setup quick budget=50` sets a monthly budget in one go.
 2. `/tokens` shows what you used. It is read from the transcripts already on this computer, so the history is there from the first minute.
 3. Coming from Usage Pilot: `/usage-import` previews what would come over, `/usage-import apply` takes it.
-4. Using Codex, Gemini or ChatGPT as well: see [Other providers](#other-providers).
+4. Using Codex, Gemini or ChatGPT as well: see [Other providers](#other-providers). To use Usage Pilot inside Codex itself, see [Codex, ChatGPT and other MCP clients](#codex-chatgpt-and-other-mcp-clients).
 
 Nothing needs an account, a key or a network connection, and nothing that calls a model is on until you turn it on. To update, `/plugin update usage-pilot-pro`; to remove it, `/plugin uninstall usage-pilot-pro`.
 
@@ -170,6 +170,36 @@ To follow one, add the marketplace at that branch and install from it:
 Without a branch you get `main`, which is the development line. Going back is installing the version before: every release is a tag (`v2.0.0`), and the store keeps a copy of a history a newer version wrote before an older one starts its own.
 
 It can run beside Usage Pilot while you import. While both are on, Usage Pilot keeps the commands they share (`/tokens`, `/devices`, `/preflight`, `/handoff`, `/handoff-load`, `/cache`, `/keepwarm`), this plugin says so once and leaves the bar above the prompt to Usage Pilot, so it is not drawn twice. Turn the old one off after `/usage-import` and those commands become this plugin's.
+
+## Codex, ChatGPT and other MCP clients
+
+Both editions also come for Codex (the CLI, the IDE extension and the Codex app in ChatGPT): **Usage Pilot Lite for Codex** (`usage-pilot-lite-codex`) and **Usage Pilot Pro for Codex** (`usage-pilot-pro-codex`). Each is a local MCP server and a skill, made from the same counting code as the Claude plugins, so the figures are the same. Codex draws nothing for a plugin, so there is no bar, pane or cache timer there: you ask in words ("how much did I use today?", "which project cost the most this month?") and Codex calls the tools.
+
+| | Lite for Codex | Pro for Codex |
+| --- | --- | --- |
+| `usage_summary`: Claude Code today, week, month, all time; Codex's own tokens and the limits Codex last reported | yes | yes |
+| `usage_breakdown`: Claude Code by day, week, month, model, project, session, hour or weekday | | yes |
+| `provider_usage`: Codex and Gemini CLI from their logs | | yes |
+| `export_usage`: a ChatGPT, claude.ai or Google Takeout (Gemini) export | | yes |
+
+Install, with Node.js 18 or later on the PATH:
+
+```text
+codex plugin marketplace add Schattiges/usage-pilot-pro
+codex plugin add usage-pilot-pro-codex@usage-pilot-pro
+```
+
+(or `usage-pilot-lite-codex@usage-pilot-pro`; inside `codex`, `/plugins` does the same), then start a new Codex session. To update, `codex plugin marketplace upgrade usage-pilot-pro`; to remove it, `codex plugin remove usage-pilot-pro-codex@usage-pilot-pro`.
+
+The tools only read: Claude Code transcripts under `CLAUDE_CONFIG_DIR` or `~/.claude`, Codex logs under `CODEX_HOME` or `~/.codex`, Gemini CLI logs, and an export at a path you give. They make no network request, write nothing and keep nothing past the session. Claude costs are at API list prices. Codex and Gemini show tokens only, unless you price a model yourself in the server's environment variable `USAGE_PILOT_PRICES` (`gpt-6.2-sol=2/10/0.2`, the same form as the setting **Custom prices**). Device sync, keep-warm, preflight, handoff and routing belong to Claude Code and are not in the Codex editions.
+
+**Other MCP clients** (Gemini CLI, Cursor, VS Code, Claude Desktop) can run the same server. Point the client at `node <this repository>/plugins/usage-pilot-pro-codex/server/server.mjs` with `USAGE_PILOT_EDITION=pro` (or the Lite folder with `lite`). For example, in Gemini CLI's `settings.json`:
+
+```json
+{ "mcpServers": { "usage-pilot-pro": { "command": "node", "args": ["C:/path/to/usage-pilot-pro/plugins/usage-pilot-pro-codex/server/server.mjs"], "env": { "USAGE_PILOT_EDITION": "pro" } } } }
+```
+
+**ChatGPT in the browser or on the phone** cannot run a local server, and there is nothing on those devices to read: use the Codex app, or read a ChatGPT data export with `export_usage`.
 
 ## Develop locally
 

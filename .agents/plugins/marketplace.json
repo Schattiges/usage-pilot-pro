@@ -1,0 +1,32 @@
+{
+  "name": "usage-pilot-pro",
+  "interface": {
+    "displayName": "Usage Pilot"
+  },
+  "plugins": [
+    {
+      "name": "usage-pilot-pro-codex",
+      "source": {
+        "source": "local",
+        "path": "./plugins/usage-pilot-pro-codex"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_USE"
+      },
+      "category": "Productivity"
+    },
+    {
+      "name": "usage-pilot-lite-codex",
+      "source": {
+        "source": "local",
+        "path": "./plugins/usage-pilot-lite-codex"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_USE"
+      },
+      "category": "Productivity"
+    }
+  ]
+}
