@@ -4,7 +4,7 @@ The successor to Usage Pilot, a mod for Claude Code: live limits and cache timer
 
 [![CI](https://github.com/Schattiges/usage-pilot-pro/actions/workflows/ci.yml/badge.svg)](https://github.com/Schattiges/usage-pilot-pro/actions/workflows/ci.yml)
 
-**Status: pre-release (`2.0.0-alpha.2`).** Counting, reports, import and sync are covered by the native test suite and were run against real transcripts. What needs a signed-in session (a turn's cost as it happens, preflight, handoff, keep-warm pings, routing that changes a request) and what is drawn (the bar, the panes) is tested with the engine's test kit and has not yet had long real use. See [Known gaps](CHANGELOG.md#known-gaps) and [SECURITY.md](SECURITY.md).
+**Status: pre-release (`2.0.0-alpha.3`).** Counting, reports, import and sync are covered by the native test suite and were run against real transcripts. What needs a signed-in session (a turn's cost as it happens, preflight, handoff, keep-warm pings, routing that changes a request) and what is drawn (the bar, the panes) is tested with the engine's test kit and has not yet had long real use. See [Known gaps](CHANGELOG.md#known-gaps) and [SECURITY.md](SECURITY.md).
 
 ## The two editions
 
@@ -23,6 +23,7 @@ The successor to Usage Pilot, a mod for Claude Code: live limits and cache timer
 | Request, tool and subagent log (numbers and names only) | | yes |
 | Accounts told apart, backups, named profiles, diagnostics | | yes |
 | Your own metrics, rules, notes and task list | | yes |
+| Other providers shown apart: Codex, Gemini CLI, exports from ChatGPT, claude.ai and Gemini | | yes |
 | Made for | weak laptops | strong computers |
 | Looks at limits and the cache clock | every 30 s | every 10 s |
 | Reads the transcripts again by itself | every 30 min, in small steps | every 5 min |
@@ -79,10 +80,18 @@ Three things to know, plainly:
 
 ### Other providers
 
-Usage Pilot Pro can show what other AI tools on this computer used, apart from Claude's and never counted against Claude's limits or budgets.
+`/usage-pro providers` shows other providers' usage. Claude totals, account limits and budgets use Claude data only.
 
-- **Codex** keeps its own session logs under your home folder. With **Other providers** set to `codex`, `/usage-pro providers` reads the token counts in them: requests, input, cached input, output and reasoning tokens per model, and the limits Codex itself last reported. Only those lines are read, never a message. No price is guessed: tokens are shown, and a cost only where you set a price for the model in **Custom prices**.
-- **Any other tool** can publish into your sync place as a device file that names its provider, and shows up the same way. The file is `usage-pilot-<id>.json`:
+- **Codex** reports model requests, tokens, cache use, reasoning and the latest observed limit snapshot. Set **Other providers** to `codex` or `all`, then run `/usage-pro providers codex`. Session folders from the last 35 days under `CODEX_HOME` or `~/.codex` are checked on demand. Older snapshot-only logs count confirmed increments. Files with explicit request records use those records.
+- **Gemini CLI** reports model responses, input, cached input, output, thoughts and tool prompt tokens from session JSON and JSONL files. Set **Other providers** to `gemini` or `all`, then run `/usage-pro providers gemini`. This reads recent session logs under `~/.gemini/tmp`, or `$GEMINI_CLI_HOME/.gemini/tmp` when configured. Gemini web activity and live quota are unavailable.
+- **ChatGPT** reports visible assistant replies by model and date from the selected branch in each conversation. Extract a [ChatGPT data export](https://help.openai.com/en/articles/7260999-exporting-your-chatgpt-history-and-data) and run `/usage-pro providers export "<absolute path to the extracted folder or conversation JSON>"`. Folder selection includes numbered `conversations-*.json` files and uses one export at a time.
+- **Claude on claude.ai** (the web and desktop chats, which Claude Code's transcripts do not hold) reports assistant replies by date from the `conversations.json` of a claude.ai data export, with the same command. The export names no model.
+- **Gemini on the web and in the app** reports prompts by date from the Gemini Apps activity of a Google Takeout, exported as JSON (`MyActivity.json`), with the same command. Select the file or the extracted `Takeout` folder.
+
+  The export reader tells the three kinds apart by their content. Where an export holds the text of the replies, the report adds a token figure estimated from its length (about four characters a token) and says that it is an estimate. An export has no billed tokens, costs or live quota. It is processed in memory for the report, and neither its text nor its path is kept.
+- **Other tools** can publish a device file named `usage-pilot-<id>.json` into the sync location with a provider label. `/usage-pro providers sync` shows the published request counts, tokens and cost.
+
+Local log scanning is off by default. Codex and Gemini reports read up to 48 MiB per provider per run and label partial results. They show 30 days of activity from logs on this computer, which may cover more than one provider account. Cost estimates appear only for models you priced in **Custom prices**. The export report accepts up to 48 MiB of JSON per run. No provider adapter sends a network request or keeps chat text.
 
 ```json
 {
@@ -98,11 +107,11 @@ Usage Pilot Pro can show what other AI tools on this computer used, apart from C
 }
 ```
 
-A row is `[hour since 1970, index into models, requests, input, output, cached input, cache writes (5 min), cache writes (1 h), cost in millionths of a dollar]`. A file with a provider other than `anthropic` is listed by `/usage-pro providers` and left out of every Claude total.
+A device row is `[hour since 1970, index into models, requests, fresh input, output, cached input, cache writes (5 min), cache writes (1 h), cost in millionths of a dollar]`. Use `extra.provider` to identify the source.
 
 ## Install
 
-One of the two:
+It needs a recent Claude Code: the tests run on 2.1.341, and 2.1.269 is too old to load it (`claude --version` shows yours). One line, typed into Claude Code, installs it. Pick one of the two:
 
 ```text
 /plugin install usage-pilot-lite --marketplace Schattiges/usage-pilot-pro
@@ -111,6 +120,21 @@ One of the two:
 ```text
 /plugin install usage-pilot-pro --marketplace Schattiges/usage-pilot-pro
 ```
+
+The same from a terminal:
+
+```text
+claude plugin install usage-pilot-pro --marketplace Schattiges/usage-pilot-pro
+```
+
+Then start a new chat. The bar appears above the prompt, and the plugin says once that it runs. From there:
+
+1. `/usage-setup` is a short setup you can skip; `/usage-setup quick budget=50` sets a monthly budget in one go.
+2. `/tokens` shows what you used. It is read from the transcripts already on this computer, so the history is there from the first minute.
+3. Coming from Usage Pilot: `/usage-import` previews what would come over, `/usage-import apply` takes it.
+4. Using Codex, Gemini or ChatGPT as well: see [Other providers](#other-providers).
+
+Nothing needs an account, a key or a network connection, and nothing that calls a model is on until you turn it on. To update, `/plugin update usage-pilot-pro`; to remove it, `/plugin uninstall usage-pilot-pro`.
 
 ### Channels
 

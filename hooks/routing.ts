@@ -221,10 +221,12 @@ export function recommend(x: RouteInput): Route {
   // The tier the task asks for: by its complexity, moved by what the person weighs most.
   let want = [0, 1, 1, 2, 3][x.task.complexity - 1] ?? 1
   reasons.push(`${x.task.kind}, complexity ${x.task.complexity} of 5 (${x.task.why.join('; ')})`)
-  if (x.weights.quality > x.weights.cost + x.weights.speed) {
+  // The heaviest of the three decides: "quality=2, cost=1, speed=1" weighs quality above each of the others.
+  const { quality, cost, speed } = x.weights
+  if (quality > Math.max(cost, speed)) {
     want += 1
     reasons.push('you weigh quality above cost and speed')
-  } else if (x.weights.cost > x.weights.quality + x.weights.speed || x.weights.speed > x.weights.quality + x.weights.cost) {
+  } else if (Math.max(cost, speed) > quality) {
     want -= 1
     reasons.push(x.weights.cost >= x.weights.speed ? 'you weigh cost above the rest' : 'you weigh speed above the rest')
   }
@@ -322,8 +324,10 @@ export function escalationLines(signals: readonly string[], model: string, effor
     const ratio = priceOf({ output: 1e6 }, up) / Math.max(1e-9, priceOf({ output: 1e6 }, model))
     lines.push(`You could switch to ${modelLabel(up)}: about ${ratio.toFixed(1)}× the price per token, and the context is written anew once.`)
   }
-  if (harder !== (effort ?? 'medium')) lines.push(`Or raise the effort to ${harder}: more thinking per request, more output tokens.`)
-  if (!up && harder === (effort ?? 'medium')) lines.push('You are already on the strongest allowed model and effort: a clearer prompt or a fresh chat with a handoff may help more.')
+  // Only an effort above the one in use is a raise: a highest allowed effort below it offers none.
+  const isHarder = EFFORTS.indexOf(harder as (typeof EFFORTS)[number]) > EFFORTS.indexOf((effort ?? 'medium') as (typeof EFFORTS)[number])
+  if (isHarder) lines.push(`Or raise the effort to ${harder}: more thinking per request, more output tokens.`)
+  if (!up && !isHarder) lines.push('You are already on the strongest allowed model and effort: a clearer prompt or a fresh chat with a handoff may help more.')
   lines.push('This is advice. Nothing is switched after a failure, in any mode.')
 
   return lines
@@ -338,7 +342,8 @@ export function savingsLines(decisions: readonly Decision[]): string[] {
     const o = d.outcome
     if (!o) return 0
 
-    return priceOf({ input: o.input, output: o.output, read: o.read, write5m: o.write }, model)
+    // The size of one prompt decides a long-prompt price, not the turn's requests added up.
+    return priceOf({ input: o.input, output: o.output, read: o.read, write5m: o.write }, model, undefined, (o.input + o.read + o.write) / Math.max(1, o.steps))
   }
   const sum = (list: Decision[]) => list.reduce((s, d) => s + at(d, d.from) - at(d, d.to), 0)
   const applied = done.filter(d => d.applied && modelLabel(d.to) !== modelLabel(d.from))

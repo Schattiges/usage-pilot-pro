@@ -1,5 +1,46 @@
 # Changelog
 
+## 2.0.0-alpha.3
+
+Other providers beside Claude, and what a third review found.
+
+### Added
+
+- `/usage-pro providers export <path>` reads a data export and tells its kind from the content: ChatGPT conversations, claude.ai conversations (assistant replies by date), or the Gemini Apps activity of a Google Takeout as JSON (prompts by date). Where the export holds the text, a token figure estimated from its length is shown and labelled as an estimate; the whole export is summed beside the last 30 days. `providers chatgpt <path>` still works. An archive that was not extracted is named as one.
+- With log reading off, `/usage-pro providers` says when Codex or Gemini CLI logs are on this computer (it looks only for the folder).
+- The README's install section gives the terminal form and the first steps after installing.
+- `/usage-pro providers` reports Gemini CLI token usage, visible reply counts from a selected ChatGPT data export, and request and token counts from other providers' device files.
+- Codex reports support `CODEX_HOME`, snapshot-only logs and files that contain only limit samples. The scanner checks for rewritten logs before resuming, and reads across UTF-8 chunk boundaries.
+- Provider-tagged sync files stay out of Claude exports, account reports and shared settings and learning.
+
+### Fixed
+
+A third review (11 December 2026), four readers over every hooks file.
+
+- With two or more devices synced, the reports that know projects and chats (`budgets`, `projects`, `sessions`, `search`) and the "Project budget reached" notice read the devices' sum, where each device stands as one project: a project budget never fired and `projects` listed device names. They read this device's own history now.
+- A sync was only started at the end of a scan, so at the lean pace (Lite) the other devices' news came every 30 minutes whatever was set, and a change seen too soon after a sync was forgotten. Whether a sync is due is now looked at on every look of the timer, and a change waits for its publish.
+- A keep-warm ping that was not answered (overload, offline) was sent again at the next look, every 10 seconds at Pro's pace, and each try counted toward break-even. A failed ping now waits (one minute, then two, four, up to fifteen) and only an answered ping counts.
+- The first turn of a resumed chat did not end its break for keep-warm: the pings counted before it were held against the next break.
+- `/keepwarm on` or `off` could be answered with the opposite when another chat had switched it since: a switch set by name is now written even where this chat's copy already held that value. The same for the edition.
+- A keep-warm switch set for one chat alone showed nowhere but `status`: the stats pane, its button, `/usage-help network` and `features` now say what is in force, and the button ends the chat's own setting as `/keepwarm` does.
+- The cost per percent of closed limit windows was one list of forty for all windows, so the short window pushed the weekly ones out and "not enough closed windows yet" never ended for them; every open chat also noted the same window. Twelve are kept per window now, and one window is noted once.
+- A weekly limit of one model family (`seven_day_opus`) was summed over every model. A row another device dated ahead of now counted in the all-devices week, month and limit windows.
+- Claude 3 Haiku was priced as Haiku 3.5 (3.2 times too much).
+- `/usage-pro constructor` (or `toString`) failed where it should list the reports; `template delete` and `forecast` took such names for real ones.
+- `/usage-pro tools` ignored a filter it could not read; `/usage-pro parallel` without a number counted 2 subagents, not its default of 3; `search` suggested a command that fails for a project label with a space in it; two `range=` words left the first one's name on the second one's figures.
+- `export save` and `report save` built their own folder: `~` in `CLAUDE_CONFIG_DIR` was not the home there.
+- A handoff that failed lost its focus for the retry, and what its two tries cost was not counted. A preflight that was cancelled or edited kept its attachments for the whole session; editing now says that they have to be added again.
+- Redaction missed common shapes: a URL with an empty user (`redis://:secret@host`) or with `#` or `?` in the password, a quoted passphrase of several words, `--password <value>`, `curl -u user:pass`, `Authorization: Basic …`, and the German names `Passwort` and `Kennwort`.
+- Routing: a weight counted only when it was larger than the other two together, so the setting's own example (`quality=2, cost=1, speed=1`) did nothing; "raise the effort" could name a lower one; `routing savings` priced a Haiku turn of many requests as one long prompt.
+- The log's redaction of mail addresses took seconds on a long unbroken message; a project budget written as `$50` or `50 usd` was dropped without a word; a tip printed a limit's percent unrounded; a published plugin offered and took the setting `edition` it does not have.
+
+### Known gaps
+
+- `routing savings` counts a route the account refused as if it had run on the picked model: the outcome records the chat's model, not the one the request went to.
+- In a time zone half an hour off the hour, usage in the half hour around midnight is filed under the neighbouring day: usage is kept by UTC hour.
+- A shared file's writer (Cowork) that returns after more than 90 days can publish a day again that was already folded into the file's base.
+- The Gemini Takeout and claude.ai export readers follow the formats as documented and were run on made-up files only, not on a real export.
+
 ## 2.0.0-alpha.2
 
 The first public pre-release. It closes what the review of alpha.1 had left open.

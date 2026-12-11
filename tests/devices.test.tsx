@@ -166,6 +166,9 @@ function world(
   })
   on('fs.stat', (_, e) => {
     const file = fixturePath(e.path)
+    if (!files.has(file) && [...files.keys()].some(path => path.startsWith(`${file}/`))) {
+      return { value: { kind: 'dir' as const, size: 0, mtimeMs: NOW, isLink: false, version: 0 } }
+    }
     if (!files.has(file)) throw new Error('fs.stat failed: ENOENT')
 
     return { value: { kind: 'file' as const, size: bytes(file).length, mtimeMs: NOW, isLink: false, version: versionOfFile(file) } }
@@ -1907,10 +1910,11 @@ test('another tool\'s logs are read only when asked for, as token counts shown a
   const { clock } = world(on, files, {}, { store })
   await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
   await clock.advance(3_500)
-  // Off by default: the logs are found, not read.
+  // Off by default. The provider report offers explicit opt-in.
   const offered = said(await $.command.run({ ...COMMAND, command: 'usage-pro', args: 'providers' }))
-  expect(offered.includes('It does so only when you say so: set "Other providers" to codex.')).toBe(true)
+  expect(offered.includes('Codex log reading is off. Set "Other providers" to codex or all')).toBe(true)
   expect(store.has('codex-v1')).toBe(false)
+  expect(store.has('gemini-v1')).toBe(false)
 })
 
 test('with Codex turned on its usage shows apart, with no price guessed and nothing of a message kept (10.25)', { options: { edition: 'pro', otherProviders: 'codex' } }, async ($, on) => {
@@ -1932,8 +1936,69 @@ test('with Codex turned on its usage shows apart, with no price guessed and noth
   // The log grows by one response: reading on adds only that one.
   files.set(CODEX, `${files.get(CODEX) ?? ''}${codexLine('r2', 5_000, 0, 1_000, 0)}\n`)
   expect((await providers()).includes('Today: 2 requests · in 6.0k + 9.0k cached · out 2.5k + 500 reasoning')).toBe(true)
+  // A longer file can also be a replacement. The old figures disappear.
+  files.set(CODEX, `${' '.repeat(2_000)}\n${codexLine('r3', 3_000, 0, 2_000, 0)}\n`)
+  expect((await providers()).includes('Today: 1 request · in 3.0k + 0 cached · out 2.0k + 0 reasoning')).toBe(true)
   // Claude's own totals hold none of it.
   expect(said(await $.command.run({ ...COMMAND, command: 'tokens', args: '' })).includes('gpt-x')).toBe(false)
+})
+
+test('the provider command finds configured Gemini and Codex homes and reads a selected ChatGPT export', { options: { edition: 'pro', otherProviders: 'all' } }, async ($, on) => {
+  const message = { id: 'g1', type: 'gemini', timestamp: new Date(NOW).toISOString(), model: 'gemini-x', tokens: { input: 80, cached: 20, output: 15, thoughts: 10 }, content: 'PRIVATE GEMINI TEXT' }
+  const chats = '/alternate/google/.gemini/tmp/app/chats'
+  const exported = '/downloads/chatgpt  export'
+  const conversation = JSON.stringify([{ current_node: 'selected', mapping: { selected: { message: { author: { role: 'assistant' }, create_time: NOW / 1000, content: 'PRIVATE CHATGPT TEXT' } } } }])
+  const files = new Map([
+    [CODEX.replace('/home/me/.codex', '/alternate/codex'), `${codexLine('r1', 1_000, 200, 100, 50)}\n`],
+    [`${chats}/session-active.jsonl`, `${JSON.stringify(message)}\n`],
+    [`${chats}/session-active.json`, JSON.stringify({ messages: [message] })],
+    [`${exported}/conversations-000.json`, conversation],
+    [`${exported}/conversations-001.json`, conversation],
+    [`${exported}/profile.json`, 'PRIVATE CHATGPT PROFILE'],
+  ])
+  const store = new Map<string, unknown>()
+  const { clock } = world(on, files, { CODEX_HOME: '/alternate/codex', GEMINI_CLI_HOME: '/alternate/google' }, { store })
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  await clock.advance(3_500)
+  const providers = async (args: string) => said(await $.command.run({ ...COMMAND, command: 'usage-pro', args: `providers ${args}` }))
+  const gemini = await providers('gemini')
+  expect(gemini.includes('**Gemini CLI**')).toBe(true)
+  expect(gemini.includes('Today: 1 request · in 60 + 20 cached · out 15 + 10 reasoning')).toBe(true)
+  expect(store.has('codex-v1')).toBe(false)
+  expect((await providers('codex')).includes('Today: 1 request · in 800 + 200 cached · out 50 + 50 reasoning')).toBe(true)
+  const exportedReport = await providers(`chatgpt "${exported}"`)
+  expect(exportedReport.includes('Today: 1 visible assistant reply')).toBe(true)
+  expect(exportedReport.includes('Tokens, costs and live account limits are unavailable')).toBe(true)
+  expect(JSON.stringify([...store.entries()]).includes('PRIVATE')).toBe(false)
+  expect(JSON.stringify([...store.entries()]).includes(exported)).toBe(false)
+  expect(exportedReport.includes('PRIVATE')).toBe(false)
+})
+
+test('synced provider usage appears in the providers report and stays out of Claude CSV and totals', { options: { edition: 'pro', syncFolder: '~/Drive/usage-pilot' } }, async ($, on) => {
+  const foreign = nextDoc(
+    undefined,
+    { id: 'external', name: 'External device', kind: 'device', os: 'macOS' },
+    'external',
+    fitPart({ models: ['gemini-x'], rows: [[H - 1, 0, 3, 5_000, 100_000, 10_000, 0, 0, 30_000_000]] }, NOW),
+    NOW - HOUR,
+    '1.0.0',
+  )
+  const files = new Map([
+    [TRANSCRIPT, `${reply('a', NOW - HOUR, 50_000)}\n`],
+    [`${DRIVE}/usage-pilot-laptop.json`, JSON.stringify(LAPTOP)],
+    [`${DRIVE}/usage-pilot-external.json`, JSON.stringify({ ...foreign, extra: { provider: 'google' } })],
+  ])
+  const { clock } = world(on, files)
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  await clock.advance(3_500)
+  await clock.advance(100)
+  const command = async (name: string, args: string) => said(await $.command.run({ ...COMMAND, command: name, args }))
+  expect(await command('usage-pro', 'providers sync')).toContain('3 requests, 115k tokens, $30.0 reported')
+  expect(await command('devices', '')).toContain('all $3.00')
+  await command('tokens', 'export')
+  const csv = [...files].find(([path]) => path.endsWith('.csv'))?.[1] ?? ''
+  expect(csv.includes('claude-opus-5-5')).toBe(true)
+  expect(csv.includes('gemini-x')).toBe(false)
 })
 
 test('notes, the task list, milestones and the what-ifs are yours to keep and to drop, and none of them sends anything (10.04–10.19)', { options: { edition: 'pro' } }, async ($, on) => {
@@ -2032,4 +2097,17 @@ test('a look that finds the same limit figure is no new reading: the figures age
   const stats = await $.ui.mount({ ...pane, surface: 'desktop' })
   expect((await stats.find({ text: /Burn rate ≈ 1[12]\.\d%\/h/ })) !== undefined).toBe(true)
   await stats.unmount()
+})
+
+test('a report named like something every object has is no report; parallel has its default; tools refuses a filter it cannot read', { options: { edition: 'pro' } }, async ($, on) => {
+  const { clock } = world(on, new Map(), {}, {})
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  await clock.advance(3_500)
+  const pro = async (args: string) => said(await $.command.run({ ...COMMAND, command: 'usage-pro', args }))
+  // "constructor" used to find a function where a report was looked up, and the command failed.
+  for (const name of ['constructor', 'toString', '__proto__']) expect((await pro(name)).length > 0).toBe(true)
+  expect((await pro('constructor')).includes('/usage-pro')).toBe(true)
+  expect((await pro('parallel')).includes('3 subagents with about 30k tokens')).toBe(true)
+  expect((await pro('tools range=2026-02-31')).includes('names a day the calendar does not have')).toBe(true)
+  expect((await pro('tools model=opus')).includes('model= does not apply to this report')).toBe(true)
 })

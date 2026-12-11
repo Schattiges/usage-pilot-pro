@@ -1,6 +1,6 @@
 {
   "name": "usage-pro",
-  "version": "2.0.0-alpha.2",
+  "version": "2.0.0-alpha.3",
   "description": "The development build of Usage Pilot Lite and Usage Pilot Pro: both editions in one plugin with a switch, which is what the tests run. The published plugins are under plugins/, made by scripts/make-plugins.mjs.",
   "author": {
     "name": "Schattiges"
@@ -476,11 +476,13 @@
     "otherProviders": {
       "type": "string",
       "title": "Other providers",
-      "description": "Reads the token counts other AI tools log on this computer and shows them apart from Claude's: codex for the Codex logs under your home folder. Only token counts and limits are read, never a message. off reads nothing.",
+      "description": "Select local session logs for /usage-pro providers: Codex, Gemini CLI, both (all) or neither (off). Reports retain numeric usage, model names and available Codex limit snapshots. Data exports (ChatGPT, claude.ai, Gemini Takeout) need no setting: they are selected in the command.",
       "default": "off",
       "options": [
         "off",
-        "codex"
+        "codex",
+        "gemini",
+        "all"
       ]
     },
     "ownMetrics": {

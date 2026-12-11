@@ -9,7 +9,7 @@ import type { EngineInterface } from 'claude-code'
 import type { Bucket, DeviceDoc, DeviceInfo, DeviceRow, Devices, DocExtra, SyncPart } from '../types'
 import { asEnvelope, openText } from './crypt'
 import type { Envelope, KeyRing } from './crypt'
-import { dayKey, daysBefore, hash, usd } from './fmt'
+import { dayKey, daysBefore, hash, usd, windowHolds } from './fmt'
 import { ratesFor } from './pricing'
 import { addBucket, addRow, cleanRows, emptyBucket, merger, windowStarts } from './scan'
 import type { FileAgg, Rows, ScanCache, Windows } from './scan'
@@ -844,7 +844,7 @@ export function summarizeDevices(
       for (const [kind, start] of Object.entries(starts)) {
         const b = out.windows[kind]
         // As in the local view: an hour counts for a window where its middle is inside it.
-        if (b && hour * HOUR + HOUR / 2 >= start && !isAhead) addRow(b, r, rate)
+        if (b && hour * HOUR + HOUR / 2 >= start && !isAhead && windowHolds(kind, usage.models[r[1] ?? 0] ?? 'unknown')) addRow(b, r, rate)
       }
       if ((r[2] ?? 0) > 0) out.last = Math.max(out.last, Math.min(now, (hour + 1) * HOUR))
     }

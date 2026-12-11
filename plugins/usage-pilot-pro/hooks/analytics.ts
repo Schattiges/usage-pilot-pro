@@ -92,6 +92,7 @@ const addDays = (start: number, n: number): number => {
 export function parseFilter(text: string, now: number, allowed?: readonly string[]): Filter {
   const f: Filter = { label: 'no filter', errors: [] }
   const labels: string[] = []
+  let rangeLabel = ''
   for (const word of text.trim().split(/\s+/).filter(Boolean)) {
     const [key = '', ...rest] = word.split('=')
     const value = rest.join('=')
@@ -126,7 +127,8 @@ export function parseFilter(text: string, now: number, allowed?: readonly string
       else if (one || (two && !(Number.isFinite(at(two[1] ?? '')) && Number.isFinite(at(two[2] ?? ''))))) f.errors.push(`"${value}" names a day the calendar does not have`)
       else if (two && at(two[1] ?? '') <= at(two[2] ?? '')) [f.from, f.to] = [at(two[1] ?? ''), addDays(at(two[2] ?? ''), 1)]
       else f.errors.push(`"${value}" is no range: use today, yesterday, 7d, week, month, last-month, all, a day or first..last (YYYY-MM-DD)`)
-      if (f.from !== undefined && f.to !== undefined) labels.push(f.to - f.from <= DAY + HOUR ? dayKey(f.from) : `${dayKey(f.from)} to ${dayKey(f.to - 1)}`)
+      // The last range given is the one that holds, and the one named in the title.
+      rangeLabel = f.from !== undefined && f.to !== undefined ? (f.to - f.from <= DAY + HOUR ? dayKey(f.from) : `${dayKey(f.from)} to ${dayKey(f.to - 1)}`) : ''
     } else if (name === 'model') {
       f.model = value.toLowerCase()
       labels.push(`model ${value}`)
@@ -149,6 +151,7 @@ export function parseFilter(text: string, now: number, allowed?: readonly string
       f.errors.push(`"${key}" is no filter: range, model, project, agent, tool and min are`)
     }
   }
+  if (rangeLabel) labels.unshift(rangeLabel)
   if (labels.length > 0) f.label = labels.join(', ')
 
   return f

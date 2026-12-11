@@ -2,6 +2,7 @@
 // from numbers the plugin already has: no model is asked and nothing is sent.
 
 import type { CacheMiss, History, Live, TurnTag } from '../types'
+import { fixedEdition, PLUGIN_ID } from './edition'
 import { clock, dayKey, dur, tok, usd } from './fmt'
 
 // ------------------------------------------------------------ cold starts
@@ -176,7 +177,8 @@ export function redact(text: string, home = ''): string {
     .replace(/\bsk-ant-[A-Za-z0-9_-]{8,}/g, '[key]')
     .replace(/\b(?:Bearer|token)\s+[A-Za-z0-9._-]{16,}/gi, '[credential]')
     .replace(/([A-Za-z]:[\\/]+Users[\\/]+|\/(?:Users|home)\/)[^\\/\s"']+/g, '$1[user]')
-    .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '[mail]')
+    // Bounded and anchored: an unbroken run of letters without an @ is passed over once, not from every place in it.
+    .replace(/(?<![\w.+-])[\w.+-]{1,64}@[\w-]{1,255}\.[\w.-]+/g, '[mail]')
 }
 
 export type DiagnosticFacts = {
@@ -278,6 +280,8 @@ export type Profile = { kind: 'usage-pro-profile'; v: 1; at: number; settings: R
 export function profileSettings(values: Record<string, unknown>): Profile['settings'] {
   const out: Profile['settings'] = {}
   for (const [field, kind] of Object.entries(PROFILE_FIELDS)) {
+    // A published plugin is one edition for good and has no such setting: it neither shares nor takes one.
+    if (field === 'edition' && fixedEdition(PLUGIN_ID)) continue
     const value = values[field]
     if (kind === 'boolean' && typeof value === 'boolean') out[field] = value
     else if (kind === 'number' && typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1_000_000) out[field] = value

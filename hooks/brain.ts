@@ -175,7 +175,7 @@ export function tips(live: Live, hist: History | null, now: number, devices: Dev
           `Lower the effort, use a cheaper model for routine steps, or pause.`,
       )
     } else if (w.percentUsed >= 80) {
-      out.push(`**${windowName(w.kind)} is at ${w.percentUsed}%.** Save the expensive work for after it resets.`)
+      out.push(`**${windowName(w.kind)} is at ${pct(w.percentUsed)}.** Save the expensive work for after it resets.`)
     }
   }
   if (live.effort === 'xhigh' || live.effort === 'max') {

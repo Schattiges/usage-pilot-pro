@@ -92,6 +92,16 @@ export function monthLabel(t: number): string {
   return `${MONTHS[d.getMonth()]} ${d.getFullYear()}`
 }
 
+/**
+ * Whether a limit window counts this model. A weekly limit of one model family
+ * (`seven_day_opus`) holds that family's usage only; every other window holds all.
+ */
+export function windowHolds(kind: string, model: string): boolean {
+  const family = /^seven_day_(opus|sonnet|haiku|fable|mythos)$/.exec(kind)?.[1]
+
+  return !family || model.toLowerCase().includes(family)
+}
+
 export function pct(n: number | undefined): string {
   return n === undefined || !Number.isFinite(n) ? '–' : `${Math.round(n)}%`
 }

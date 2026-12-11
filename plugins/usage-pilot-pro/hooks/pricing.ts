@@ -45,7 +45,8 @@ const TABLE: readonly (readonly [RegExp, Rates, string])[] = [
   [/haiku-5-5/, rate(0.1, 0.5, 0.01), 'Haiku 5.5'],
   [/haiku-4-5/, rate(1, 5, 0.1), 'Haiku 4.5'],
   // A Haiku this table does not know falls to the family row below, marked as a guess.
-  [/haiku-3|3-5-haiku|3-haiku/, rate(0.8, 4, 0.08), 'Haiku 3.5'],
+  [/haiku-3-5|3-5-haiku/, rate(0.8, 4, 0.08), 'Haiku 3.5'],
+  [/3-haiku|haiku-3/, { ...rate(0.25, 1.25, 0.03), write5m: 0.3, write1h: 0.5 }, 'Haiku 3'],
 ]
 
 // An alias or an unknown id falls back to the current model of its family.

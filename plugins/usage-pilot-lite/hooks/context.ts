@@ -21,10 +21,16 @@ const SECRETS: readonly (readonly [string, RegExp])[] = [
   ['Google key', /\bAIza[A-Za-z0-9_-]{30,}\b/g],
   ['JWT', /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g],
   ['bearer token', /\b(Bearer\s+)[A-Za-z0-9._~+/-]{20,}=*/gi],
-  ['password in a URL', /(\b[a-z][a-z0-9+.-]{0,30}:\/\/[^\s:/@]{1,200}:)(?!\d{1,5}(?:[/?#\s]|$))[^\s/?#]{3,300}(@)/gi],
+  ['basic auth', /\b(Basic\s+)[A-Za-z0-9+/]{12,}={0,2}/g],
+  // The user may be empty (redis://:secret@host), and a password may hold # or ? unencoded.
+  ['password in a URL', /(\b[a-z][a-z0-9+.-]{0,30}:\/\/[^\s:/@]{0,200}:)(?!\d{1,5}(?:[/?#\s]|$))[^\s/]{3,300}(@)/gi],
+  // A quoted value is taken whole, words and all: a passphrase of several words is the shape this plugin recommends.
+  ['secret value', /((?:passwor[dt]|kennwort|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret|passphrase)(?:[_-]?(?:key|id|value))?["']?\s*[=:]\s*)(["'])(?!\[redacted)[^"'\n]{6,}\2/gi],
+  // As a command's flag, with a space where the others have = or a colon.
+  ['secret value', /((?:--?(?:password|passwd|token|secret|passphrase)|\bcurl\b[^\n|;]{0,200}?\s-u)\s+)(?!\[redacted)(?=\S*[\d!@#$%^&*_+:-])\S{6,}/gi],
   // The name may be the end of a longer one (PGPASSWORD, accessToken, dbPassword).
   // A value after a credential's name counts only if it looks like one: a digit or symbol in it, and not one already taken out above.
-  ['secret value', /((?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret|passphrase)(?:[_-]?(?:key|id|value))?["']?\s*[=:]\s*["']?)(?!\[redacted|[\/~.])(?=[^\s"',;]*[\d!@#$%^&*_+-])[^\s"',;]{6,}/gi],
+  ['secret value', /((?:passwor[dt]|kennwort|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret|passphrase)(?:[_-]?(?:key|id|value))?["']?\s*[=:]\s*["']?)(?!\[redacted|[\/~.])(?=[^\s"',;]*[\d!@#$%^&*_+-])[^\s"',;]{6,}/gi],
 ]
 
 /**

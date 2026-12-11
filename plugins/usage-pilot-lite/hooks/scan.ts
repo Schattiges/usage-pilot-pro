@@ -4,7 +4,7 @@
 // read from where the last read ended, and one of any size is read in pieces.
 
 import type { Bucket, History, HistoryRow } from '../types'
-import { basename, dayKey, dayLabel, daysBefore, dirname, hash, monthKey, monthLabel, weekKey, windowMs } from './fmt'
+import { basename, dayKey, dayLabel, daysBefore, dirname, hash, monthKey, monthLabel, weekKey, windowHolds, windowMs } from './fmt'
 import { costOf, modelLabel, ratesFor } from './pricing'
 import type { Rates } from './pricing'
 
@@ -798,9 +798,11 @@ export function summarize(cache: ScanCache, now: number, windows: Windows, read:
       add(months.get(monthKey(t)))
       add(hours.get(String(hour)))
       if (dk === todayKey) add(today)
-      if (wk === thisWeek) add(week)
+      // A row dated ahead of now (another device's clock ran fast) is in the total and in no recent stretch.
+      const isAhead = t > now + DAY
+      if (wk === thisWeek && !isAhead) add(week)
       if (wk === weekBefore) add(lastWeek)
-      if (monthKey(t) === thisMonth) {
+      if (monthKey(t) === thisMonth && !isAhead) {
         add(month)
         shareOut(split.month, r, rate)
       }
@@ -811,7 +813,7 @@ export function summarize(cache: ScanCache, now: number, windows: Windows, read:
       // it touches it, so the hour the window starts in is not counted whole every time.
       if (!agg.fine) {
         for (const [kind, start] of Object.entries(starts)) {
-          if (t >= start) add(windowBuckets[kind])
+          if (t >= start && !isAhead && windowHolds(kind, model)) add(windowBuckets[kind])
         }
       }
       if (monthKey(t) === thisMonth) {
@@ -848,7 +850,7 @@ export function summarize(cache: ScanCache, now: number, windows: Windows, read:
       const rate = rates[r[1] ?? 0] ?? fallback
       for (const [kind, start] of Object.entries(starts)) {
         const bucket = windowBuckets[kind]
-        if (bucket && (step + 1) * FINE > start) addRow(bucket, r, rate)
+        if (bucket && (step + 1) * FINE > start && step * FINE <= now + DAY && windowHolds(kind, agg.models[r[1] ?? 0] ?? 'unknown')) addRow(bucket, r, rate)
       }
     }
   }

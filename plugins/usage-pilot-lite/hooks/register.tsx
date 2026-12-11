@@ -123,8 +123,9 @@ import {
   withMetrics,
 } from './lab'
 import type { LogEntry, Note, Progress, Scope, Seen, Task } from './lab'
-import { asForeign, codexLines, dayFolders, fileKey, parseCodex } from './providers'
-import type { ForeignCache } from './providers'
+import { asForeign, providerLines, providerName } from './providers'
+import type { LocalProvider } from './providers'
+import { exportReport, scanProviderFiles } from './provider-files'
 import type { Lang } from './i18n'
 import {
   accountLines,
@@ -285,7 +286,7 @@ const LINK_KEY = 'sync-link'
 /** The tool Claude reads the usage with where a person asks in words, as in Cowork. */
 const REPORT_TOOL = 'mcp__usage-pilot-lite__usage_report'
 /** The version a device file names where the manifest cannot be read. */
-const VERSION = '2.0.0-alpha.2'
+const VERSION = '2.0.0-alpha.3'
 const CONTINUE = 'Continue this work from the handoff a previous chat wrote:\n\n'
 
 /** One handoff as the list keeps it: when, where, how good, and which chats it joins. Never its text. */
@@ -499,7 +500,7 @@ type Actions = {
   closeHandoff(): Promise<void>
   loadHandoff(): Promise<string>
   /** `isStopChange`: this change sets or lifts the emergency stop, which is otherwise left as the store holds it. */
-  setPrefs(change: (p: Prefs) => Prefs, isStopChange?: boolean): Promise<Prefs>
+  setPrefs(change: (p: Prefs) => Prefs, isStopChange?: boolean, forced?: (keyof Prefs)[]): Promise<Prefs>
   openStats(tab?: string): Promise<boolean>
   sync(): Promise<string | undefined>
   devices(args: string): Promise<string>
@@ -872,12 +873,16 @@ export const register: Register = (on, options) => {
     /** The import last shown, so that apply imports what was read. */
     let previewed = ''
     let lastSyncAt = 0
+    /** A scan found usage that no sync has published yet: kept until one has, so a change seen too soon after a sync is not forgotten. */
+    let hasUnpublished = false
     let syncedAt = 0
     let syncError = ''
     /** What this device used, by hour and model: what it publishes. */
     let localRows: Rows = { models: [], rows: [] }
     /** Every device's file as last read from the shared place. */
     let docs: DeviceDoc[] = []
+    const isClaudeDoc = (doc: DeviceDoc): boolean => !doc.extra?.provider || doc.extra.provider === 'anthropic'
+    const claudeDocs = (): DeviceDoc[] => docs.filter(isClaudeDoc)
     const gist: GistState = { docs: [] }
     const surface = await $.session.surface()
     // This mod's own log of every request it saw: the history where no transcripts exist (Cowork).
@@ -891,7 +896,7 @@ export const register: Register = (on, options) => {
     let logHome = ''
     const logIt = (area: string, problem: unknown, level: LogEntry['level'] = 'error'): void => {
       const raw = problem instanceof Error ? problem.message : String(problem)
-      const msg = redactSecrets(redact(raw, logHome)).text.slice(0, 200)
+      const msg = redactSecrets(redact(raw.slice(0, 2_000), logHome)).text.slice(0, 200)
       const entry: LogEntry = { at: Date.now(), level, area, code: failureKind(raw).code, msg, s: sessionKey }
       $.store
         .get('log')
@@ -1037,7 +1042,7 @@ export const register: Register = (on, options) => {
 
     // ---------------------------------------------------------- devices
 
-    const checkBudgets = (today: number, month: number, t: number, isEverywhere: boolean, hist: History | null = null) => {
+    const checkBudgets = (today: number, month: number, t: number, isEverywhere: boolean, hist: History | null = null, ownHist: History | null = hist) => {
       const across = isEverywhere ? ' across your devices' : ''
       const day = dayKey(t)
       const monthly = monthBudget(hist, opt.monthlyBudgetUsd, opt.budgetRollover).budget
@@ -1055,7 +1060,8 @@ export const register: Register = (on, options) => {
         say($, 'budget', `Daily budget reached: ${usd(today)} of ${usd(opt.dailyBudgetUsd)} today${across} (API prices).`)
       }
       const thisMonth = monthKey(t)
-      for (const p of hist ? projectSpend(hist, opt.projectBudgets) : []) {
+      // Projects are known to this device's own history only: the devices' sum has a device where a project stands.
+      for (const p of ownHist ? projectSpend(ownHist, opt.projectBudgets) : []) {
         const key = `${thisMonth}:${p.label}`
         if (p.share < 1 || projectToasts.has(key)) continue
         projectToasts.add(key)
@@ -1072,7 +1078,7 @@ export const register: Register = (on, options) => {
       const t = await $.clock.now()
       const l = await read($, liveAtom)
       // A file another provider's tool published is shown apart (/usage-pro providers): Claude's totals and limits hold Claude's usage only.
-      const list = devicesOf(docs.filter(d => !d.extra?.provider || d.extra.provider === 'anthropic'), me, writer, localRows, t)
+      const list = devicesOf(claudeDocs(), me, writer, localRows, t)
       const isEverywhere = list.length > 1
       const all = isEverywhere ? { ...summarize(devicesCache(list), t, l.rateLimits, 0, billingPeriod(t, opt.billingDay)), source: 'devices' } : null
       await update($, allHistoryAtom, () => all)
@@ -1087,8 +1093,9 @@ export const register: Register = (on, options) => {
         isLinkedHere,
         isCowork,
       }))
-      const spent = all ?? (await read($, historyAtom))
-      if (spent) checkBudgets(spent.today.usd, spent.month.usd, t, isEverywhere, spent)
+      const ownSpent = await read($, historyAtom)
+      const spent = all ?? ownSpent
+      if (spent) checkBudgets(spent.today.usd, spent.month.usd, t, isEverywhere, spent, ownSpent)
     }
 
     // ---- what leaves this device is encrypted where a passphrase is set; the key is made once a session and kept in memory only
@@ -1156,7 +1163,14 @@ export const register: Register = (on, options) => {
         const report = emptyReport()
         report.retries = syncReport.retries
         const p0 = isProfiling ? performance.now() : 0
-        docs = await syncOnce($, target, gist, me, writer, localRows, lastSyncAt, version, { ring, seal, extra: await docExtra(), report })
+        const hadUnpublished = hasUnpublished
+        hasUnpublished = false
+        try {
+          docs = await syncOnce($, target, gist, me, writer, localRows, lastSyncAt, version, { ring, seal, extra: await docExtra(), report })
+        } catch (err) {
+          hasUnpublished ||= hadUnpublished
+          throw err
+        }
         if (isProfiling) mark('device sync', p0)
         syncReport = report
         syncUnread = target.kind === 'gist' ? (gist.unread ?? []) : syncUnread
@@ -1168,9 +1182,10 @@ export const register: Register = (on, options) => {
           // And how far preflight estimates were off there (07.10): the correction rests on every device's turns.
           const cal = asCalibration(await $.store.get('preflight-cal'))
           const calFrom = Number(await $.store.get('preflight-cal-from')) || 0
-          const merged = mergeCal(cal, docs, me.id, calFrom)
+          const sources = claudeDocs()
+          const merged = mergeCal(cal, sources, me.id, calFrom)
           if (merged.length !== cal.length || merged.some((c, i) => c.at !== cal[i]?.at)) {
-            await change<Calibration[]>('preflight-cal', held => mergeCal(asCalibration(held), docs, me.id, calFrom))
+            await change<Calibration[]>('preflight-cal', held => mergeCal(asCalibration(held), sources, me.id, calFrom))
           }
         }
       } catch (err) {
@@ -1300,7 +1315,7 @@ export const register: Register = (on, options) => {
 
     const exportUsage = async (): Promise<string> => {
       const t = await $.clock.now()
-      const list = devicesOf(docs, me, writer, localRows, t)
+      const list = devicesOf(claudeDocs(), me, writer, localRows, t)
       const csv = exportCsv(list)
       const rows = csv.split('\n').length - 2
       if (rows <= 0) return 'Nothing to export yet.'
@@ -1475,9 +1490,8 @@ export const register: Register = (on, options) => {
         // Publish what changed after a few minutes; look for the other devices' news every quarter hour.
         // A cloud session's machine may be gone by then: it publishes as soon as it has something new.
         // After a failure each device waits a little differently (up to a tenth longer), so several do not all try again at once.
-        const jitter = syncFailures > 0 ? 1 + (Number.parseInt(hash(me.id).slice(0, 4), 16) % 100) / 1_000 : 1
-        const wait = syncWait(opt.syncMode, opt.syncMinutes, changed !== 0, syncFailures, isSharedKind(me.kind)) * jitter
-        if (target.kind !== 'off' && t - lastSyncAt >= wait) later(sync)
+        hasUnpublished ||= changed !== 0
+        if (isSyncDue(t)) later(sync)
       } finally {
         isScanning = false
         await update($, scanningAtom, () => '')
@@ -1492,6 +1506,9 @@ export const register: Register = (on, options) => {
 
     /** Pings sent since the person's last turn, and when the policy last looked. */
     let pingsThisIdle = 0
+    /** After a ping that was not answered the next waits: one minute, then two, four, up to fifteen. */
+    let pingHoldUntil = 0
+    let failedPings = 0
     let lastWarmCheck = 0
     let gaps: number[] = asGaps(await $.store.get('gaps'))
     const WARM_DAY = 'warm-day'
@@ -1503,7 +1520,7 @@ export const register: Register = (on, options) => {
       // This chat's own switch wins over the setting: on here, or off here.
       if (!(chat.keepWarm ?? p.keepWarm) || p.isStopped || isSafe || isSteppedBack || isPinging || isTurnActive) return
       const l = await read($, liveAtom)
-      if (!l.lastRefreshAt || l.isTurnRunning) return
+      if (!l.lastRefreshAt || l.isTurnRunning || t < pingHoldUntil) return
       // A chat resumed and not used yet has no turn of its own: it is idle since this session began,
       // so the keep-warm time and the break-even count run for it as for any other.
       const idleSince = Math.max(l.lastTurnEndAt, l.turnStartedAt) || t0
@@ -1527,10 +1544,10 @@ export const register: Register = (on, options) => {
         reservePercent: opt.reservePercent,
         readingAgeMs: newest ? t - newest : 0,
         // What the other devices' pings cost today counts against the same cap.
-        dayUsd: (day.day === today ? Number(day.usd) || 0 : 0) + docs.filter(d => d.id !== me.id && !d.gone && d.extra?.warm?.day === today).reduce((sum, d) => sum + (d.extra?.warm?.usd ?? 0), 0),
+        dayUsd: (day.day === today ? Number(day.usd) || 0 : 0) + claudeDocs().filter(d => d.id !== me.id && !d.gone && d.extra?.warm?.day === today).reduce((sum, d) => sum + (d.extra?.warm?.usd ?? 0), 0),
         dailyCapUsd: opt.keepWarmDailyUsd,
         // With what the other devices learned, where that is shared here: a view, this device's own list stays its own.
-        gaps: opt.syncCategories.on.has('learning') ? mergeGaps(gaps, docs, me.id) : gaps,
+        gaps: opt.syncCategories.on.has('learning') ? mergeGaps(gaps, claudeDocs(), me.id) : gaps,
         tickGapMs,
       })
       if (!verdict.ping) {
@@ -1556,7 +1573,14 @@ export const register: Register = (on, options) => {
             ? undefined
             : 'the last ping found the cache gone'
           : `the last ping failed (${r.reason})`
-        pingsThisIdle += 1
+        // Only a ping that was answered counts toward break-even: one that failed cost nothing and kept nothing warm.
+        if (r.isAnswered) {
+          pingsThisIdle += 1
+          failedPings = 0
+        } else {
+          pingHoldUntil = started + Math.min(15, 2 ** failedPings) * 60_000
+          failedPings += 1
+        }
         await update($, liveAtom, x => ({
           ...x,
           lastRefreshAt: isRead || isRewritten ? started : x.lastRefreshAt,
@@ -1675,6 +1699,15 @@ export const register: Register = (on, options) => {
       await change<number[]>('gaps', held => withGap(asGaps(held), gapMs)).catch(quiet('keep-warm'))
     }
 
+    // Whether a sync is due is looked at after every scan and on every look of the timer: a scan comes
+    // only every half hour at the lean pace, and the other devices' news should not wait for it.
+    const isSyncDue = (t: number): boolean => {
+      if (target.kind === 'off' || !hasScanned || isSyncing) return false
+      const jitter = syncFailures > 0 ? 1 + (Number.parseInt(hash(me.id).slice(0, 4), 16) % 100) / 1_000 : 1
+
+      return t - lastSyncAt >= syncWait(opt.syncMode, opt.syncMinutes, hasUnpublished, syncFailures, isSharedKind(me.kind)) * jitter
+    }
+
     const tick = async (): Promise<void> => {
       const t = await $.clock.now()
       const p0 = isProfiling ? performance.now() : 0
@@ -1688,6 +1721,7 @@ export const register: Register = (on, options) => {
       await keepWarm(t)
       await coolingCheck(t)
       if (t - lastScanAt > res().rescanMs) later(runScan)
+      else if (isSyncDue(t)) later(sync)
       await saveLedger()
       if (surface === 'terminal') {
         const l = await read($, liveAtom)
@@ -1881,7 +1915,7 @@ export const register: Register = (on, options) => {
       let cost = 'usage' in r ? costOf(r.usage, l.model, ttlOf(l)) : 0
       let text = r.isAnswered ? r.text.trim() : ''
       if (!r.isAnswered && r.reason === 'nothing-to-fork') {
-        await update($, handoffAtom, () => ({ status: 'error' as const, error: 'nothing to hand off yet: this chat has no reply', at: t }))
+        await update($, handoffAtom, () => ({ status: 'error' as const, error: 'nothing to hand off yet: this chat has no reply', at: t, ...(focus ? { focus } : {}) }))
         return
       }
       if (!text) {
@@ -1901,7 +1935,9 @@ export const register: Register = (on, options) => {
         cost += costOf(c.usage, helperModelId)
         text = c.isAnswered ? c.text.trim() : ''
         if (!text) {
-          await update($, handoffAtom, () => ({ status: 'error' as const, error: c.isAnswered ? 'empty answer' : c.reason, at: t }))
+          // What the two tries cost is counted although nothing came of them.
+          await update($, liveAtom, x => ({ ...x, ownUsd: x.ownUsd + cost, overhead: { ...x.overhead, handoffUsd: x.overhead.handoffUsd + cost } }))
+          await update($, handoffAtom, () => ({ status: 'error' as const, error: c.isAnswered ? 'empty answer' : c.reason, at: t, ...(focus ? { focus } : {}) }))
           return
         }
       }
@@ -1937,12 +1973,14 @@ export const register: Register = (on, options) => {
 
     // ---------------------------------------------------------- the rest
 
-    const setPrefs = async (fn: (p: Prefs) => Prefs, isStopChange = false): Promise<Prefs> => {
+    const setPrefs = async (fn: (p: Prefs) => Prefs, isStopChange = false, forced: (keyof Prefs)[] = []): Promise<Prefs> => {
       const before = await read($, prefsAtom)
       const mine = fn(before)
       // Only what this change touched is written: a switch flipped in another chat since this one last looked
       // (keep-warm, the bar) is not put back by this chat's older copy of it.
-      const touched = Object.fromEntries(Object.entries(mine).filter(([key, value]) => !Object.is(value, (before as Record<string, unknown>)[key])))
+      // A key the person set by name (`forced`) is written even where this chat's copy already held that value:
+      // the copy can be older than what another chat wrote since.
+      const touched = Object.fromEntries(Object.entries(mine).filter(([key, value]) => forced.includes(key as keyof Prefs) || !Object.is(value, (before as Record<string, unknown>)[key])))
       let wanted = mine
       // The emergency stop is every session's: a change made here (keep-warm, the edition) carries no old copy of it
       // along, so it neither lifts a stop set in another chat nor brings back one that was lifted there.
@@ -1972,7 +2010,7 @@ export const register: Register = (on, options) => {
     }
 
     const setEdition = async (edition: Edition): Promise<void> => {
-      await setPrefs(p => ({ ...p, edition }))
+      await setPrefs(p => ({ ...p, edition }), false, ['edition'])
       isProNow = edition === 'pro'
       await placeCommands(edition)
       // A tab only Pro has is not left open in Light.
@@ -2369,7 +2407,7 @@ export const register: Register = (on, options) => {
             : 'The passphrase could not be put on the clipboard here, and it is not shown in the chat, where it would stay in the transcript. Make one of six or more random words in your password manager and put it into the setting "Sync passphrase" on every device.'
         }
         if (/^settings(\s+apply)?$/i.test(words)) {
-          const offer = settingsOffer(docs, me.id, { ...opt, ...(await ownSettings()) })
+          const offer = settingsOffer(claudeDocs(), me.id, { ...opt, ...(await ownSettings()) })
           if (!offer) return 'No other device shares its settings. A device shares them once "settings" is in its setting "Sync: what to share".'
           if (offer.changes.length === 0) return `The settings ${offer.from} shares match the ones here.`
           const calls = profileDiff({ kind: 'usage-pro-profile', v: 1, at: offer.at, settings: Object.fromEntries(offer.changes) }, { ...opt, ...(await ownSettings()) }).calls
@@ -2409,64 +2447,61 @@ export const register: Register = (on, options) => {
         )
       }
       if (name === 'providers') {
-        const external = docs.filter(d => !d.gone && d.extra?.provider && d.extra.provider !== 'anthropic')
+        const [source = ''] = words.toLowerCase().split(/\s+/)
+        const disk = {
+          list: (path: string) => $.fs.list(path).catch(() => []),
+          read: (path: string, offset: number, length: number) => $.fs.read(path, { offset, length }),
+        }
+        const chatGptHelp = '/usage-pro providers export <folder or JSON file of a ChatGPT, claude.ai or Gemini (Google Takeout) data export>'
+        // One reader for every chat export: the kind is told from the content, so each of these names leads to it.
+        if (['export', 'chatgpt', 'claude', 'claudeai', 'takeout'].includes(source)) {
+          const path = cleanPath(words.slice(source.length).trim().replace(/^(["'])(.*)\1$/, '$2'), home)
+          if (!/^(\/|[A-Za-z]:\/)/.test(path)) return `Use ${chatGptHelp} with an absolute path.`
+          const stat = await $.fs.stat(path).catch(() => undefined)
+          return stat ? list(await exportReport(disk, path, stat, t)) : 'The selected export could not be opened: check the path, and put it in quotes if it has spaces.'
+        }
+        if (source && source !== 'codex' && source !== 'gemini' && source !== 'sync') {
+          return `Use /usage-pro providers [codex|gemini|sync] or ${chatGptHelp}.`
+        }
+        const external = docs.filter(d => !d.gone && !isClaudeDoc(d))
         const lines: string[] = []
         const priceOf = (model: string, at: number) => {
           const r = ratesFor(model, at)
 
           return r.isCustom ? r.rates : undefined
         }
-        if (opt.otherProviders.includes('codex')) {
-          // Codex files a chat's log under the day it began. The last 35 days are looked at, and at most 48 MB are read in one go.
-          const held = asForeign(await $.store.get('codex-v1'))
-          const cache: ForeignCache = { v: 1, files: {} }
-          let budget = 48 * 1024 * 1024
-          let isCut = false
-          let found = 0
-          for (const day of dayFolders(t, 35)) {
-            const folder = `${home}/.codex/sessions/${day}`
-            const entries = await $.fs.list(folder).catch(() => [])
-            for (const entry of entries) {
-              if (entry.kind !== 'file' || !entry.name.endsWith('.jsonl')) continue
-              found += 1
-              const key = fileKey(`${folder}/${entry.name}`)
-              let agg = held.files[key]
-              // A file that shrank was written anew: it is counted from its start.
-              if (agg && entry.size < agg.at) agg = undefined
-              let at = agg?.at ?? 0
-              let rest = ''
-              while (at < entry.size && budget > 0) {
-                const length = Math.min(2 * 1024 * 1024, entry.size - at)
-                const text = await $.fs.read(`${folder}/${entry.name}`, { offset: at, length }).catch(() => undefined)
-                if (text === undefined) break
-                budget -= length
-                const parsed = parseCodex(rest + text, agg)
-                agg = parsed.agg
-                rest = (rest + text).slice(parsed.taken)
-                at += length
-                // What is left over is the start of a line that goes on in the next piece: the place kept is where that line begins.
-                agg.at = at - new TextEncoder().encode(rest).length
-              }
-              if (at < entry.size) isCut = true
-              if (agg) cache.files[key] = { ...agg, size: entry.size }
-            }
+        const local: LocalProvider[] = ['codex', 'gemini']
+        for (const provider of local) {
+          if (source && provider !== source) continue
+          const envHome = provider === 'codex' ? await $.env.get('CODEX_HOME') : await $.env.get('GEMINI_CLI_HOME')
+          const configured = cleanPath(envHome ?? '', home)
+          const root = provider === 'codex' && configured ? configured : `${configured || home}/.${provider}`
+          if (opt.otherProviders !== provider && opt.otherProviders !== 'all') {
+            // Only whether the folder is there is looked at: no log is opened while reading is off.
+            const isThere = (configured || home) ? await $.fs.exists(provider === 'codex' ? `${root}/sessions` : `${root}/tmp`).catch(() => false) : false
+            lines.push(`${providerName(provider)} log reading is off. Set "Other providers" to ${provider} or all to enable it.${isThere ? ` ${providerName(provider)} keeps logs on this computer, so there is usage to show.` : ''}`)
+            continue
           }
-          await $.store.set('codex-v1', cache).catch(quiet('providers'))
-          lines.push(...codexLines(cache, t, priceOf, found === 0 ? 'No Codex log was found under your home folder.' : isCut ? 'Not all of its logs were read in this go: run /usage-pro providers again to read on.' : ''))
-        } else {
-          const hasCodex = await $.fs.exists(`${home}/.codex/sessions`).catch(() => false)
-          lines.push(
-            hasCodex
-              ? 'Codex keeps logs on this computer, and this plugin can read the token counts in them (never a message). It does so only when you say so: set "Other providers" to codex.'
-              : 'No other AI tool with logs this plugin can read was found on this computer. The one adapter so far is for Codex.',
-          )
+          if (!(configured || home)) {
+            lines.push(`${providerName(provider)}: the local home directory is unavailable.`)
+            continue
+          }
+          const key = `${provider}-v1`
+          const held = await versioned(key)
+          const { cache, note } = await scanProviderFiles(disk, provider, root, t, asForeign(held.value))
+          await setIfVersion(key, cache, held.version).catch(quiet('providers'))
+          lines.push(...providerLines(provider, cache, t, priceOf, note))
         }
-        for (const d of external) {
-          const rows = devicesOf([d], { ...me, id: '' }, '', { models: [], rows: [] }, t)
-          const sum = summarizeDevices(rows, '', t, []).all
-          lines.push(`**${d.extra?.provider ?? 'other'}** on ${d.name} (a file in the sync place, published ${dur(Math.max(0, t - d.at))} ago): today ${usd(sum.today.usd)} · 7 days ${usd(sum.week.usd)} · 30 days ${usd(sum.month.usd)}`)
+        if (!source || source === 'sync') {
+          if (source && !external.length) lines.push('No device files for other providers are available in the sync place.')
+          for (const d of external) {
+            const rows = devicesOf([d], { ...me, id: '' }, '', { models: [], rows: [] }, t)
+            const sum = summarizeDevices(rows, '', t, []).all
+            const describe = (b: typeof sum.today) => `${b.req} requests, ${tok(b.input + b.output + b.cacheRead + b.write5m + b.write1h)} tokens, ${usd(b.usd)} reported`
+            lines.push(`**${d.extra?.provider ?? 'other'}** on ${d.name} (sync file published ${dur(Math.max(0, t - d.at))} ago)`, `Today: ${describe(sum.today)}`, `7 days: ${describe(sum.week)}`, `30 days: ${describe(sum.month)}`)
+          }
         }
-        lines.push('Claude usage is the rest of this plugin. Another tool can publish its own usage into the sync place as a device file that names its provider: the format is in the README under "Other providers".')
+        if (!source) lines.push(`For chats outside a terminal, use ${chatGptHelp}. Other tools can publish a provider-tagged device file using the format in the README.`)
 
         return list(lines)
       }
@@ -2549,7 +2584,7 @@ export const register: Register = (on, options) => {
         const filter = { ...parseFilter('range=31d', t), projectExact: project.toLowerCase() }
         const sum = sumRange(withLegacy(asCache(await $.store.get(SCAN_KEY)), asLayer(await $.store.get(LEGACY_KEY))?.archives), filter, folder => basename(cleanPath(folder, '')) || 'unknown')
 
-        return list(forecastLines(sum.days, project, t, opt.projectBudgets[project.toLowerCase()] ?? 0))
+        return list(forecastLines(sum.days, project, t, Object.hasOwn(opt.projectBudgets, project.toLowerCase()) ? opt.projectBudgets[project.toLowerCase()] ?? 0 : 0))
       }
       if (name === 'learning') {
         const keys: Record<string, string[]> = { breaks: ['gaps'], limits: [ratiosKey(), 'ratios'], routing: ['decisions'], preflight: ['preflight-cal'], prompts: ['tasks-seen'] }
@@ -2618,7 +2653,7 @@ export const register: Register = (on, options) => {
           return 'The app names no account for this chat, so there is none to name or price.'
         }
 
-        return list(accountLines(asAccounts(await $.store.get('accounts')), acctKey, t, docs, acctKind))
+        return list(accountLines(asAccounts(await $.store.get('accounts')), acctKey, t, claudeDocs(), acctKind))
       }
       if (name === 'storage') {
         const keys = await $.store.keys().catch(() => [] as string[])
@@ -2688,7 +2723,7 @@ export const register: Register = (on, options) => {
       quiet,
       later,
       fleet,
-      docs: async () => ({ docs, id: me.id, fleet: { target: target.kind, error: syncError, syncedAt, settings: await ownSettings() } }),
+      docs: async () => ({ docs: claudeDocs(), id: me.id, fleet: { target: target.kind, error: syncError, syncedAt, settings: await ownSettings() } }),
       runScan,
       scheduleScan,
       finish: async () => {
@@ -2776,10 +2811,14 @@ export const register: Register = (on, options) => {
         if (!got) return
         bypassOnce = true
         await $.prompt.fill({ text: got.text, mode: 'replace' })
+        // The prompt box takes text only: what was attached is let go, and said to be.
+        if (attachments.delete(got.p.id)) say($, 'info', 'The attachments of that prompt did not come back into the prompt box: add them again before you send.')
       },
       cancelPreflight: async () => {
         // What routing picked for the prompt that is dropped here is not left standing for the next one.
         if (!isTurnActive) turnRoute = undefined
+        const dropped = await read($, preflightAtom)
+        if (dropped) attachments.delete(dropped.id)
         await update($, preflightAtom, () => null)
         await $.ui.close({ id: PREFLIGHT })
       },
@@ -3092,7 +3131,8 @@ export const register: Register = (on, options) => {
       isTurnActive = true
       const t = await $.clock.now()
       const ended = (await read($, liveAtom)).lastTurnEndAt
-      if (ended > 0) await act?.noteReturn(t - ended).catch(quietly('keep-warm'))
+      // Also for the first turn of a resumed chat: its break is over, and the pings counted in it are not the next break's.
+      await act?.noteReturn(ended > 0 ? t - ended : 0).catch(quietly('keep-warm'))
       turn = { usd: 0, steps: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, startedAt: t }
       turnRequests = 0
       isRunawayTold = false
@@ -3616,7 +3656,7 @@ export const register: Register = (on, options) => {
     const prefs = await act.setPrefs(p => ({
       ...p,
       keepWarm: arg === 'on' ? true : arg === 'off' ? false : !(wasOn ?? p.keepWarm),
-    }))
+    }), false, ['keepWarm'])
     return {
       text:
         `Keep-warm ${prefs?.keepWarm ? 'on' : 'off'}.` +
@@ -3694,7 +3734,7 @@ export const register: Register = (on, options) => {
         text: `**What leaves this computer**\n\n${bullets(
           networkLines({
             isStopped: prefs.isStopped,
-            keepWarm: prefs.keepWarm,
+            keepWarm: chat.keepWarm ?? prefs.keepWarm,
             preflight: prefs.preflight,
             autoEffort: prefs.preflight === 'auto',
             target: devices?.target ?? 'off',
@@ -3711,7 +3751,7 @@ export const register: Register = (on, options) => {
         text: bullets(
           featureLines(edition, [
             { name: 'Usage band above the prompt', edition: 'both', state: prefs.showBand ? 'on' : 'off', how: 'setting "showBand"' },
-            { name: 'Keep-warm pings', edition: 'both', state: `${onOff(prefs.keepWarm)}${prefs.keepWarm ? `, ${opt.keepWarmMode}` : ''}`, how: '/keepwarm on|off' },
+            { name: 'Keep-warm pings', edition: 'both', state: `${onOff(chat.keepWarm ?? prefs.keepWarm)}${(chat.keepWarm ?? prefs.keepWarm) ? `, ${opt.keepWarmMode}` : ''}${chat.keepWarm !== undefined ? ' (set for this chat)' : ''}`, how: '/keepwarm on|off' },
             { name: 'Preflight', edition: 'both', state: prefs.preflight, how: 'the Preflight button in /tokens (prefix, always, auto, off); auto also sets the effort' },
             { name: 'Device sync', edition: 'both', state: (await read($, devicesAtom))?.target ?? 'off', how: '/devices' },
             { name: 'Insights tab and /usage-pro reports', edition: 'pro', state: 'on', how: '/usage-pro' },
@@ -3745,6 +3785,8 @@ export const register: Register = (on, options) => {
     args: string
     t: number
     hist: History | null
+    /** This device's own history: only it knows projects and chats. The devices' sum files each device as one "project". */
+    ownHist: History | null
     isEverywhere: boolean
     live: Live
     prefs: Prefs
@@ -3764,7 +3806,8 @@ export const register: Register = (on, options) => {
     gaps: number[]
     handoffAt?: number
   }
-  const proTopics: Record<string, { about: string; run(f: Facts): string[] }> = {}
+  // Without a prototype: "constructor" or "toString" is then no report, where it would be a function that is not one.
+  const proTopics: Record<string, { about: string; run(f: Facts): string[] }> = Object.create(null) as Record<string, { about: string; run(f: Facts): string[] }>
   const topic = (name: string, about: string, run: (f: Facts) => string[]) => {
     proTopics[name] = { about, run }
   }
@@ -3816,7 +3859,7 @@ export const register: Register = (on, options) => {
   topic('switch', 'what changing the model now would cost, with the cache counted', f => switchLines(f.live, isWarmNow(f), ROUTES))
   topic('resets', 'when each limit resets and how much room is left', f => resetLines(f.live.rateLimits, f.t, opt.reservePercent, readingAge(f)))
   topic('untracked', 'whether the account counted usage that was not seen here', f => untrackedLines(f.ratios, f.live.rateLimits, f.hist?.windows ?? {}))
-  topic('budgets', 'project budgets this month', f => (f.hist ? projectBudgetLines(f.hist, opt.projectBudgets) : NO_HISTORY))
+  topic('budgets', 'project budgets this month', f => (f.ownHist ? projectBudgetLines(f.ownHist, opt.projectBudgets) : NO_HISTORY))
 
   /** What the context comparisons work from: this chat's size, pace and usual turn. */
   const contextFacts = (live: Live, turns: readonly TurnTag[], t: number): ContextFacts => {
@@ -3875,7 +3918,7 @@ export const register: Register = (on, options) => {
     f.args.trim() ? routeLines(routeInput(f, f.args), personModel || f.live.model) : ['Give the prompt to judge: /usage-pro task <prompt>'],
   )
   topic('parallel', 'subagents side by side or one after another: parallel <agents> <k tokens each>', f => {
-    const [n = '3', k = '30'] = f.args.trim().split(/\s+/)
+    const [n = '3', k = '30'] = f.args.trim().split(/\s+/).filter(Boolean)
 
     return parallelLines(Number(n), (Number(k) || 30) * 1000, f.live.model, ttlOf(f.live))
   })
@@ -3946,17 +3989,19 @@ export const register: Register = (on, options) => {
           'They are part of the output tokens already counted, not on top. The app reports none for the main chat.',
         ]
   })
-  topic('tools', 'what each tool took: calls, failures, time, and what its results cost to carry: tools [tool=… range=…]', f =>
-    toolLines(toolLog, f.live.model, ttlOf(f.live), opt.contextTurns * 4, f.args.trim() ? parseFilter(f.args, f.t, ['range', 'tool']) : undefined),
-  )
+  topic('tools', 'what each tool took: calls, failures, time, and what its results cost to carry: tools [tool=… range=…]', f => {
+    const flt = f.args.trim() ? parseFilter(f.args, f.t, ['range', 'tool']) : undefined
+
+    return flt && flt.errors.length > 0 ? flt.errors : toolLines(toolLog, f.live.model, ttlOf(f.live), opt.contextTurns * 4, flt)
+  })
   topic('mcp', 'MCP tools by server', () => mcpLines(toolLog))
   topic('retries', 'calls that look repeated or retried, as suggestions', f => retryLines(toolLog, f.turns))
   topic('efforts', 'turns by effort: cost, time and your ratings', f => effortLines(f.turns, f.decisions))
   topic('models', 'usage, speed and your ratings by model', f => modelLines(f.hist, everyReq(f), f.decisions))
-  topic('sessions', 'chats compared: cost, requests, cache reuse', f => sessionLines(f.hist))
+  topic('sessions', 'chats compared: cost, requests, cache reuse', f => sessionLines(f.ownHist))
   topic('projects', 'projects compared, with the ones you mapped folded together: cost, requests, cache reuse', f => [
-    ...projectLines(f.hist ? { ...f.hist, projects: mapRows(f.hist.projects, opt.projectMap.map), monthProjects: mapRows(f.hist.monthProjects ?? [], opt.projectMap.map) } : null),
-    ...sharedProjectLines(f.docs, f.hist?.monthProjects ? mappedProjects(f.hist.monthProjects, opt.projectMap.map) : {}, f.myId),
+    ...projectLines(f.ownHist ? { ...f.ownHist, projects: mapRows(f.ownHist.projects, opt.projectMap.map), monthProjects: mapRows(f.ownHist.monthProjects ?? [], opt.projectMap.map) } : null),
+    ...sharedProjectLines(f.docs, f.ownHist?.monthProjects ? mappedProjects(f.ownHist.monthProjects, opt.projectMap.map) : {}, f.myId),
     ...opt.projectMap.errors.map(x => `In the setting "Project map": ${x}.`),
   ])
   topic('heatmap', 'when you use it: by hour and weekday, as bars and in words', f => heatLines(f.hist, zone()))
@@ -4040,7 +4085,7 @@ export const register: Register = (on, options) => {
     `duplicates: ${opt.lab.has('duplicates') ? 'on' : 'off'} · says when a prompt looks like one you sent in the last two weeks. Keeps a 32-bit fingerprint and the length of each prompt, never its text. Costs nothing; may be wrong either way.`,
     [...opt.lab].filter(x => x !== 'duplicates').length > 0 ? `Not an experiment, and ignored: ${[...opt.lab].filter(x => x !== 'duplicates').join(', ')}.` : 'An experiment can change or go away between versions. None of them calls a model.',
   ])
-  topic('providers', 'other AI tools on this computer, read from their own logs and shown apart', () => [])
+  topic('providers', 'Codex and Gemini CLI usage from their logs, ChatGPT, claude.ai and Gemini data exports, and synced third-party usage: providers [codex|gemini|sync|export <path>]', () => [])
   topic('notes', 'what you noted about this project: notes · note add <text> [src=…] · note use · note delete <n>', () => [])
   topic('queue', 'your own task list: queue · queue add [!!] <text> · queue next · queue done <n>', () => [])
   topic('forecast', "a project's next thirty days from its own recent ones: forecast [project]", () => [])
@@ -4101,7 +4146,7 @@ export const register: Register = (on, options) => {
       ...Object.entries(proTopics).map(([key, x]) => ({ kind: 'report', name: key, text: x.about, go: `/usage-pro ${key}` })),
       ...GLOSSARY.map(([key, name, text]) => ({ kind: 'figure', name, text, go: `/usage-help explain ${key}` })),
       ...manifest.map(d => ({ kind: 'setting', name: d.title, text: d.description, go: `/usage-pro settings ${d.key}` })),
-      ...(f.hist?.projects ?? []).slice(0, 60).map(r => ({ kind: 'project', name: r.label, text: `${usd(r.usd)} over ${r.req} requests`, go: `/usage-pro query project=${r.label}` })),
+      ...(f.ownHist?.projects ?? []).slice(0, 60).map(r => ({ kind: 'project', name: r.label, text: `${usd(r.usd)} over ${r.req} requests`, go: `/usage-pro query project=${r.label.split(/\s+/)[0] ?? r.label}` })),
     ]
 
     return searchLines(f.args, all)
@@ -4145,7 +4190,7 @@ export const register: Register = (on, options) => {
     const project = basename(cleanPath(cwd, '')) || 'this folder'
     const profileKey = `profile:${hash(cleanPath(cwd, '').toLowerCase())}`
     const profile = (await $.store.get(profileKey)) as ProjectProfile | undefined
-    const words = rest.join(' ').trim()
+    const words = name === 'providers' ? e.args.trim().slice(asked.length).trimStart() : rest.join(' ').trim()
     if (['sync', 'devices', 'accounts', 'account', 'storage', 'backup', 'restore', 'providers', 'notes', 'note', 'queue', 'forecast', 'learning', 'timing'].includes(name)) return { text: act ? await act.fleet(name, words) : STARTING }
     if (name === 'progress' && words) {
       const [verb = '', value = ''] = words.toLowerCase().split(/\s+/)
@@ -4208,7 +4253,10 @@ export const register: Register = (on, options) => {
       const text = asked.options ? exportText(sum, filter, asked.options, t) : reportText(sum, filter, picked?.metrics ?? [], isNamed, t)
       const ext = asked.options ? asked.options.format : 'md'
       if (asked.isSave) {
-        const path = `${cleanPath((await $.env.get('CLAUDE_CONFIG_DIR')) ?? `${cleanPath((await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME')) ?? '', '')}/.claude`, '')}/usage-pro/${name}s/${name}-${dayKey(t)}-${hash(text).slice(0, 6)}.${ext}`
+        const homeDir = cleanPath((await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME')) ?? '', '')
+        const configured = await $.env.get('CLAUDE_CONFIG_DIR')
+        // The same folder as every other file this plugin writes: a set but empty variable is no folder, and ~ is the home.
+        const path = `${configured ? cleanPath(configured, homeDir) : `${homeDir}/.claude`}/usage-pro/${name}s/${name}-${dayKey(t)}-${hash(text).slice(0, 6)}.${ext}`
         await $.fs.write(path, text)
 
         return { text: `Saved exactly what the preview shows to ${path}. Nothing was sent anywhere.` }
@@ -4253,7 +4301,7 @@ export const register: Register = (on, options) => {
 
         return { text: `Put "${key.toLowerCase()}" in the prompt.` }
       }
-      if (verb === 'delete' && held[key.toLowerCase()] !== undefined) {
+      if (verb === 'delete' && Object.hasOwn(held, key.toLowerCase())) {
         const { [key.toLowerCase()]: _gone, ...kept } = held
         await $.store.set('templates', kept)
 
@@ -4307,7 +4355,7 @@ export const register: Register = (on, options) => {
         devices: devices?.rows.length ?? 0,
         requests: live.steps,
       })
-      const facts: Facts = { args: '', t, hist, isEverywhere, live, prefs, turns, warmDay, ratios, decisions, profile, project, bloat, calibration, handoffs, kept, docs: fleetDocs.docs, myId: fleetDocs.id, fleet: fleetDocs.fleet, gaps: learnedGaps, handoffAt }
+      const facts: Facts = { args: '', t, hist, ownHist: own, isEverywhere, live, prefs, turns, warmDay, ratios, decisions, profile, project, bloat, calibration, handoffs, kept, docs: fleetDocs.docs, myId: fleetDocs.id, fleet: fleetDocs.fleet, gaps: learnedGaps, handoffAt }
       const parts: string[] = []
       for (const x of picks) {
         const body = x.topic === 'sync' && act ? await act.fleet('sync', '') : bullets(proTopics[x.topic]?.run(facts) ?? [])
@@ -4319,13 +4367,13 @@ export const register: Register = (on, options) => {
     if (name === 'dashboard') {
       const chosen = dashboardTopics(opt.dashboard, Object.keys(proTopics).filter(k => !['dashboard', 'query', 'export', 'report', 'template', 'rate', 'handoff', 'chat', 'sync', 'devices', 'accounts', 'storage', 'backup', 'restore', 'search', 'providers', 'notes', 'queue', 'forecast', 'learning', 'timing', 'lab'].includes(k)))
       if (chosen.topics.length === 0) return { text: 'No report is chosen for the dashboard. Name up to eight in the setting "Dashboard", for example: pace, cache, context, score.' }
-      const facts: Facts = { args: '', t, hist: isEverywhere ? all : own, isEverywhere, live, prefs, turns, warmDay, ratios, decisions, profile, project, bloat, calibration, handoffs, kept, docs: fleetDocs.docs, myId: fleetDocs.id, fleet: fleetDocs.fleet, gaps: learnedGaps, handoffAt }
+      const facts: Facts = { args: '', t, hist: isEverywhere ? all : own, ownHist: own, isEverywhere, live, prefs, turns, warmDay, ratios, decisions, profile, project, bloat, calibration, handoffs, kept, docs: fleetDocs.docs, myId: fleetDocs.id, fleet: fleetDocs.fleet, gaps: learnedGaps, handoffAt }
       const parts = chosen.topics.map(k => `**${k}**\n${bullets(proTopics[k]?.run(facts) ?? [])}`)
 
       return { text: parts.join('\n\n') + (chosen.unknown.length > 0 ? `\n\nNot a report, and left out: ${chosen.unknown.join(', ')}.` : '') }
     }
 
-    return { text: bullets(found.run({ args: rest.join(' '), t, hist: isEverywhere ? all : own, isEverywhere, live, prefs, turns, warmDay, ratios, decisions, profile, project, bloat, calibration, handoffs, kept, docs: fleetDocs.docs, myId: fleetDocs.id, fleet: fleetDocs.fleet, gaps: learnedGaps, handoffAt })) }
+    return { text: bullets(found.run({ args: rest.join(' '), t, hist: isEverywhere ? all : own, ownHist: own, isEverywhere, live, prefs, turns, warmDay, ratios, decisions, profile, project, bloat, calibration, handoffs, kept, docs: fleetDocs.docs, myId: fleetDocs.id, fleet: fleetDocs.fleet, gaps: learnedGaps, handoffAt })) }
   })
 
   on('command.run', { command: 'usage-setup' }, async ($, e, next) => {
@@ -4428,7 +4476,8 @@ export const register: Register = (on, options) => {
         tab,
         now: t || Date.now(),
         columns: e.props.bodyColumns,
-        prefs,
+        // What is in force in this chat: a switch set for this chat alone outranks the one for everything.
+        prefs: chat.keepWarm === undefined ? prefs : { ...prefs, keepWarm: chat.keepWarm },
         lang,
         scanning,
         dailyBudget: opt.dailyBudgetUsd,
@@ -4453,7 +4502,11 @@ export const register: Register = (on, options) => {
         },
         measure: () => act?.later(() => act?.measureContext() ?? Promise.resolve()),
         rescan: () => act?.later(() => act?.runScan() ?? Promise.resolve()),
-        toggleWarm: () => void act?.setPrefs(p => ({ ...p, keepWarm: !p.keepWarm })),
+        toggleWarm: () => {
+          const wasOn = chat.keepWarm
+          delete chat.keepWarm
+          void act?.setPrefs(p => ({ ...p, keepWarm: !(wasOn ?? p.keepWarm) }), false, ['keepWarm'])
+        },
         cyclePreflight: () =>
           void act?.setPrefs(p => ({
             ...p,

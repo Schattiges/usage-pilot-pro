@@ -242,7 +242,18 @@ export function withRatio(held: unknown, kind: string, at: number, usd: number, 
   // A window with too little in it says nothing about the usual ratio.
   if (percent < 10 || usd <= 0) return list
 
-  return [...list, { kind, at, usdPerPoint: usd / percent }].slice(-40)
+  // Every open chat sees the same window close: it is one window, noted once.
+  if (list.some(r => r.kind === kind && Math.abs(r.at - at) < 30 * 60_000)) return list
+  const next = [...list, { kind, at, usdPerPoint: usd / percent }]
+  // The last twelve of each kind: the short window closes several times a day and would otherwise push the weekly ones out.
+  const seen = new Map<string, number>()
+
+  return next.reverse().filter(r => {
+    const n = (seen.get(r.kind) ?? 0) + 1
+    seen.set(r.kind, n)
+
+    return n <= 12
+  }).reverse()
 }
 
 /**
@@ -283,7 +294,8 @@ export function untrackedLines(ratios: readonly WindowRatio[], limits: readonly 
 export function projectBudgets(text: string): Record<string, number> {
   const out: Record<string, number> = {}
   for (const part of text.split(/[,;\n]+/)) {
-    const m = /^\s*(.+?)\s*=\s*([\d.]+)\s*$/.exec(part)
+    // "$5" and "5 usd" are the same budget as "5"; a name must have something in it.
+    const m = /^\s*(\S.*?)\s*=\s*\$?\s*([\d.]+)\s*(?:usd|\$)?\s*$/i.exec(part)
     const n = Number(m?.[2])
     if (m?.[1] && Number.isFinite(n) && n > 0) out[m[1].toLowerCase()] = n
   }

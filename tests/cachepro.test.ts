@@ -118,8 +118,16 @@ test('the reset planner says when, how much room, and when its figures are old (
 test('usage elsewhere shows as percent the cost seen here does not explain (03.17)', async () => {
   let ratios = withRatio('junk', 'five_hour', 1, 0, 0)
   // Three closed windows at about $1 per percentage point; one too small to count.
-  for (const [usd, percent] of [[50, 50], [38, 40], [66, 60], [1, 4]] as const) ratios = withRatio(ratios, 'five_hour', NOW, usd, percent)
+  for (const [i, [usd, percent]] of ([[50, 50], [38, 40], [66, 60], [1, 4]] as const).entries()) ratios = withRatio(ratios, 'five_hour', NOW + i * 5 * 3_600_000, usd, percent)
   expect(ratios.length).toBe(3)
+  // The same window seen closing by a second open chat is one window.
+  expect(withRatio(ratios, 'five_hour', NOW + 60_000, 50, 50).length).toBe(3)
+  // The short window closes often: it is kept to its last twelve and never pushes the weekly ones out.
+  let many = withRatio(withRatio([], 'seven_day', NOW, 700, 70), 'seven_day', NOW + 7 * 86_400_000, 600, 60)
+  for (let i = 0; i < 60; i++) many = withRatio(many, 'five_hour', NOW + i * 5 * 3_600_000, 50 + i, 50)
+  expect(many.filter(r => r.kind === 'seven_day').length).toBe(2)
+  expect(many.filter(r => r.kind === 'five_hour').length).toBe(12)
+  expect(many.at(-1)?.usdPerPoint).toBe(109 / 50)
   const windows = (usd: number) => ({ five_hour: { usd } as Bucket })
   const gap = untrackedLines(ratios, [{ kind: 'five_hour', percentUsed: 70 }], windows(20))
   expect(gap[0]?.includes('**Roughly 50 points were likely used elsewhere**')).toBe(true)
