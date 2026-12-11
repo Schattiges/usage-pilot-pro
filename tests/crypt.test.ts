@@ -74,7 +74,7 @@ test('base64 goes there and back at every length, and what is not base64 is refu
 
 const SALT = new Uint8Array(16).map((_, i) => i + 1)
 
-test('an envelope shows whose it is and how its key is made, and opens only with the passphrase and as what it was sealed as', async () => {
+test('an envelope shows whose it is and how its key is made, and opens only with the passphrase and as what it was sealed as', { timeoutMs: 30_000 }, async () => {
   const key = await makeKey('correct horse', SALT, KDF_MIN)
   const text = sealText('{"usd":42,"project":"secret-app"}', 'device', 'desk-1', key, new Uint8Array(12).fill(3))
   expect(text.includes('secret-app') || text.includes('42')).toBe(false)

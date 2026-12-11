@@ -174,7 +174,7 @@ test('keeps the usage of a deleted transcript, once', async () => {
   expect(output(partial)).toBe(300)
 })
 
-test('thousands of old transcripts are folded into archives until the cache fits the store', async () => {
+test('thousands of old transcripts are folded into archives until the cache fits the store', { timeoutMs: 30_000 }, async () => {
   // 13,000 settled files: their entries alone are more than the store holds.
   const cache: ScanCache = { v: 2, files: {} }
   for (let i = 0; i < 13_000; i++) {

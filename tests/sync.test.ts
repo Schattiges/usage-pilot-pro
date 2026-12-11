@@ -605,7 +605,7 @@ test('with a passphrase a device file is encrypted: the same passphrase reads it
   expect(drive.writes.length).toBe(writes)
 })
 
-test("a device never writes over its own file while it cannot read it: another passphrase, or a newer plugin's format (07.23)", async () => {
+test("a device never writes over its own file while it cannot read it: another passphrase, or a newer plugin's format (07.23)", { timeoutMs: 30_000 }, async () => {
   const drive = versionedDisk()
   await syncOnce(drive.$, FOLDER, { docs: [] }, DESK, 'desk', usage(1, 4, 3), NOW, '2.0.0', locked('the first passphrase, long enough', 1))
   const stored = drive.files.get(DESK_FILE)

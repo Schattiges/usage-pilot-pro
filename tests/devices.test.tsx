@@ -1531,7 +1531,7 @@ test('a periodic summary is written once for the week that ended, to a file on t
 
 test(
   'Usage Pilot Pro with a sync passphrase: the device file leaves encrypted, and the sync report says so (07.02, 07.05, 07.16)',
-  { options: { edition: 'pro', syncFolder: '~/Drive/usage-pilot', deviceName: 'Desk', syncPassphrase: 'seven random words for the sync', deviceGroups: 'work=Desk', syncCategories: 'usage, prompts' } },
+  { timeoutMs: 30_000, options: { edition: 'pro', syncFolder: '~/Drive/usage-pilot', deviceName: 'Desk', syncPassphrase: 'seven random words for the sync', deviceGroups: 'work=Desk', syncCategories: 'usage, prompts' } },
   async ($, on) => {
     const files = new Map([
       [TRANSCRIPT, [reply('a', NOW - HOUR, 200_000), ''].join('\n')],

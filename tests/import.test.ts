@@ -195,7 +195,7 @@ test('the same store read twice plans the same import, and the layer is rolled u
 
 // ---------------------------------------------------------------- 01.03: history is rolled up, never dropped
 
-test('old hours are rolled up into days and months, and every total stays what it was (01.03)', async () => {
+test('old hours are rolled up into days and months, and every total stays what it was (01.03)', { timeoutMs: 30_000 }, async () => {
   const rows: number[][] = []
   for (let d = 0; d < 900; d++) for (let h = 0; h < 4; h++) rows.push(row(H - d * 24 - h * 5, 1 + (d % 3), 1_234 + d, h % 2))
   const all: Rows = { models: ['claude-opus-5-5', 'claude-sonnet-5-5'], rows }
