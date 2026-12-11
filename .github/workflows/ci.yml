@@ -28,7 +28,6 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     env:
-      CLAUDE_CONFIG_DIR: ${{ runner.temp }}/claude-config
       DISABLE_AUTOUPDATER: 1
       DISABLE_TELEMETRY: 1
     steps:
@@ -36,6 +35,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: An empty configuration folder for the engine
+        shell: bash
+        run: echo "CLAUDE_CONFIG_DIR=$RUNNER_TEMP/claude-config" >> "$GITHUB_ENV"
       - name: Install the engine
         run: npm install --global @anthropic-ai/claude-code@${{ env.CLAUDE_CODE_VERSION }}
       - name: The published plugins match the source
