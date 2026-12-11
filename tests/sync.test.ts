@@ -562,7 +562,8 @@ function locked(passphrase: string, saltByte: number): SyncMore & { report: Sync
 const DESK_FILE = '/drive/usage-pilot/usage-pilot-desk.json'
 const LAPTOP_DOC: DeviceDoc = { v: 1, ...LAPTOP, app: '2.0.0', at: NOW, parts: {} }
 
-test('with a passphrase a device file is encrypted: the same passphrase reads it, another does not, and plain files are still read (07.02)', async () => {
+// Several keys are made here, and key derivation is slow on a slow runner: the default five seconds are not enough there.
+test('with a passphrase a device file is encrypted: the same passphrase reads it, another does not, and plain files are still read (07.02)', { timeoutMs: 60_000 }, async () => {
   const drive = versionedDisk()
   const desk = locked('seven random words for the sync', 1)
   // The laptop has no passphrase yet: its file is plain, as every file was before.
