@@ -6,7 +6,7 @@
 
 import type { TurnCost } from '../types'
 import { dur, usd } from './fmt'
-import { contextCost, CURRENT, EFFORTS, FAMILIES, familyOf, isModelId, modelLabel, newestOf, priceOf } from './pricing'
+import { contextCost, CURRENT, EFFORTS, FAMILIES, familyOf, isModelId, modelLabel, newestOf, PREVIOUS, priceOf } from './pricing'
 
 export type TaskClass = 'chat' | 'question' | 'edit' | 'debug' | 'build' | 'plan' | 'review' | 'research'
 
@@ -71,12 +71,15 @@ export const ladder = (): string[] => FAMILIES.map(newestOf)
 /**
  * The model a word names: a family (haiku, sonnet, opus, fable) is its newest model, a whole id
  * (claude-opus-5-5) that very one. Never a fragment such as "claude" or "5".
+ * `refused` are models this account turned out not to have: a family then falls back to the generation before.
  */
-export function ladderFor(word: string): string | undefined {
+export function ladderFor(word: string, refused?: ReadonlySet<string>): string | undefined {
   const w = word.trim().toLowerCase()
   const family = FAMILIES.find(f => f === w)
 
-  return family ? newestOf(family) : isModelId(w) ? w : undefined
+  if (!family) return isModelId(w) && !refused?.has(w) ? w : undefined
+
+  return [newestOf(family), CURRENT[family], PREVIOUS[family]].find(id => id !== undefined && !refused?.has(id))
 }
 
 export function tierOf(model: string): number {
@@ -86,8 +89,8 @@ export function tierOf(model: string): number {
 }
 
 /** The models a person allowed, from a setting like "sonnet, opus". Empty allows none: routing then only advises to stay. */
-export function allowlist(text: string): string[] {
-  const ids = text.split(/[,;\s]+/).flatMap(w => ladderFor(w) ?? [])
+export function allowlist(text: string, refused?: ReadonlySet<string>): string[] {
+  const ids = text.split(/[,;\s]+/).flatMap(w => ladderFor(w, refused) ?? [])
 
   return [...new Set(ids)].sort((a, b) => tierOf(a) - tierOf(b))
 }

@@ -100,6 +100,7 @@ Use these sections:
 ## Decisions and constraints: choices made and why, the user's preferences, things NOT to do
 ## Files and places: paths that matter, one line each
 ## Commands: how to build, run and test, where known
+## Open questions: what is undecided or unknown, or "none"
 ## Next steps: numbered, most important first
 ## Gotchas: errors hit and how they were solved
 Write only the document.`

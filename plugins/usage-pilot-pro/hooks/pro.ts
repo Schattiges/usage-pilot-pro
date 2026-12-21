@@ -59,6 +59,8 @@ export type Pace = {
   recentPerDay: number
   /** The day of the month the monthly budget is reached at this pace, where it is before the month ends. */
   budgetDay?: number
+  /** Under half a day into the month: too early to project from. */
+  isEarly?: true
 }
 
 /** This month's spend, and where it ends at the pace so far. */
@@ -80,6 +82,7 @@ export function spendPace(hist: History, now: number, monthlyBudget: number): Pa
     projected,
     daysLeft: daysInMonth - d.getDate(),
     recentPerDay,
+    ...(elapsed < 0.5 ? { isEarly: true as const } : {}),
     ...(reach !== undefined && reach < daysInMonth && hist.month.usd < monthlyBudget ? { budgetDay: Math.ceil(reach) } : {}),
   }
 }
@@ -88,7 +91,7 @@ export function paceLines(hist: History, now: number, monthlyBudget: number, isE
   const p = spendPace(hist, now, monthlyBudget)
   const scope = isEverywhere ? ' across your devices' : ''
   const lines = [
-    `This month so far${scope}: ${usd(p.monthUsd)}, ${usd(p.perDay)} a day. At that pace the month ends near ${usd(p.projected)} (${p.daysLeft} day${p.daysLeft === 1 ? '' : 's'} left).`,
+    p.isEarly ? `This month so far${scope}: ${usd(p.monthUsd)}. The month has just begun: too early to say where it ends.` : `This month so far${scope}: ${usd(p.monthUsd)}, ${usd(p.perDay)} a day. At that pace the month ends near ${usd(p.projected)} (${p.daysLeft} day${p.daysLeft === 1 ? '' : 's'} left).`,
   ]
   if (p.recentPerDay > 0) lines.push(`The last 7 days averaged ${usd(p.recentPerDay)} a day.`)
   if (monthlyBudget > 0) {
@@ -97,7 +100,9 @@ export function paceLines(hist: History, now: number, monthlyBudget: number, isE
         ? `The monthly budget of ${usd(monthlyBudget)} is used up.`
         : p.budgetDay !== undefined
           ? `At this pace the monthly budget of ${usd(monthlyBudget)} is reached around day ${p.budgetDay} of the month.`
-          : `At this pace the month stays under the budget of ${usd(monthlyBudget)}.`,
+          : p.isEarly
+            ? `The monthly budget is ${usd(monthlyBudget)}.`
+            : `At this pace the month stays under the budget of ${usd(monthlyBudget)}.`,
     )
   }
   lines.push('These are estimates at API list prices, from the days so far: a forecast, not a bill.')

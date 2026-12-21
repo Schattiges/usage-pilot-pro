@@ -62,6 +62,8 @@ export const CURRENT: Readonly<Record<Family, string>> = {
   fable: 'claude-fable-5-2',
 }
 export const FAMILIES = Object.keys(CURRENT) as readonly Family[]
+/** The generation before, for an account that cannot use the current one. */
+export const PREVIOUS: Readonly<Partial<Record<Family, string>>> = { sonnet: 'claude-sonnet-5-5', opus: 'claude-opus-5-5' }
 
 export function familyOf(model: string): Family | undefined {
   const id = model.toLowerCase()

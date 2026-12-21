@@ -120,8 +120,10 @@ export function whatIfLines(b: Bucket, label: string): string[] {
     const at = reprice(b, model)
     lines.push(`all at ${modelLabel(model)} rates: ${usd(at)} (${change(at)})`)
   }
-  const uncached = b.usd + b.saved
-  lines.push(`without the prompt cache: about ${usd(uncached)} (${change(uncached)}); the cache saved ${usd(b.saved)}.`)
+  // Without a cache its reads would be fresh input, and its writes too: those cost more than input.
+  const uncached = b.usd + b.saved - (b.premium ?? 0)
+  const net = uncached - b.usd
+  lines.push(`without the prompt cache: about ${usd(uncached)} (${change(uncached)}); the cache ${net >= 0 ? `saved ${usd(net)}` : `cost ${usd(-net)} more than it saved`}${b.premium ? ', its writes counted' : ''}.`)
   lines.push('Scenarios at today\'s list prices, without long-prompt tiers. A cheaper model may need more tokens for the same work.')
 
   return lines

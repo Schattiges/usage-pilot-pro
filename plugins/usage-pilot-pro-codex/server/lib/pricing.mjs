@@ -63,6 +63,8 @@ export const CURRENT                                   = {
   fable: 'claude-fable-5-2',
 }
 export const FAMILIES = Object.keys(CURRENT)                     
+/** The generation before, for an account that cannot use the current one. */
+export const PREVIOUS                                            = { sonnet: 'claude-sonnet-5-5', opus: 'claude-opus-5-5' }
 
 export function familyOf(model        )                     {
   const id = model.toLowerCase()

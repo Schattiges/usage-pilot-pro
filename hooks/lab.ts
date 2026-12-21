@@ -487,10 +487,10 @@ export function forecastLines(days: ReadonlyMap<string, { usd: number }>, projec
   const total = recent.reduce((s, x) => s + x, 0)
   const sorted = [...active].sort((a, b) => a - b)
   const q = (p: number) => sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))] ?? 0
-  const rate = active.length / 30
+  // A few heavy days can put the total outside what usual days add up to: the range always holds it.
   const lines = [
     `${project}: ${usd(total)} over the last 30 days, on ${active.length} of them (${usd(q(0.5))} on a usual day of work, half of the days between ${usd(q(0.25))} and ${usd(q(0.75))}).`,
-    `The next 30 days at that pace: about ${usd(total)} (between ${usd(q(0.25) * rate * 30)} and ${usd(q(0.75) * rate * 30)}).`,
+    `The next 30 days at that pace: about ${usd(total)} (between ${usd(Math.min(total, q(0.25) * active.length))} and ${usd(Math.max(total, q(0.75) * active.length))}).`,
   ]
   if (budget > 0) lines.push(total > budget ? `That is over the project's budget of ${usd(budget)} a month.` : `That is ${Math.round((total / budget) * 100)}% of the project's budget of ${usd(budget)} a month.`)
   lines.push('A forecast from this project\'s own days on this computer, in API prices: it knows nothing of what you plan.')
