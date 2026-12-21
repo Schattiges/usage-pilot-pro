@@ -1,6 +1,6 @@
 {
   "name": "usage-pilot-pro-codex",
-  "version": "2.0.0-alpha.4",
+  "version": "2.0.0-alpha.5",
   "description": "Usage Pilot Pro for Codex and other MCP clients: Claude Code and Codex usage, cost and limits from the files on this computer, with tables by day, week, month, model, project and session, Gemini CLI logs, and ChatGPT, claude.ai and Google Takeout exports. Reads only; no network.",
   "author": {
     "name": "Schattiges"

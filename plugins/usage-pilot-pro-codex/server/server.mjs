@@ -16,7 +16,7 @@ import { exportReport, scanProviderFiles } from './lib/provider-files.mjs'
 import { providerLines, providerName } from './lib/providers.mjs'
 import { asCache, readTranscript, summarize } from './lib/scan.mjs'
 
-const VERSION = '2.0.0-alpha.4'
+const VERSION = '2.0.0-alpha.5'
 const EDITION = process.env.USAGE_PILOT_EDITION === 'pro' ? 'pro' : 'lite'
 const BRAND = EDITION === 'pro' ? 'Usage Pilot Pro' : 'Usage Pilot Lite'
 

@@ -290,7 +290,7 @@ const LINK_KEY = 'sync-link'
 /** The tool Claude reads the usage with where a person asks in words, as in Cowork. */
 const REPORT_TOOL = 'mcp__usage-pilot-pro__usage_report'
 /** The version a device file names where the manifest cannot be read. */
-const VERSION = '2.0.0-alpha.4'
+const VERSION = '2.0.0-alpha.5'
 const CONTINUE = 'Continue this work from the handoff a previous chat wrote:\n\n'
 
 /** One handoff as the list keeps it: when, where, how good, and which chats it joins. Never its text. */

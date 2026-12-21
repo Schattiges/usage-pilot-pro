@@ -1,6 +1,6 @@
 {
   "name": "usage-pilot-lite-codex",
-  "version": "2.0.0-alpha.4",
+  "version": "2.0.0-alpha.5",
   "description": "Usage Pilot Lite for Codex and other MCP clients: Claude Code and Codex usage, cost and the limits Codex last reported, from the files on this computer. Reads only; no network.",
   "author": {
     "name": "Schattiges"

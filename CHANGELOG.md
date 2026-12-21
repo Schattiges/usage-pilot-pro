@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 2.0.0-alpha.5
+
+Opus 5.6, Sonnet 5.6 and the models after them, and Usage Pilot for Codex.
 
 ### Added
 
