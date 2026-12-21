@@ -195,7 +195,13 @@ export function parseGemini(text: string, isJsonl: boolean): ForeignAgg | undefi
       if (end < 0) return undefined
       for (const line of clean.slice(0, end).split('\n')) {
         if (!line.includes('"gemini"') && !line.includes('"$set"')) continue
-        const body: unknown = JSON.parse(line)
+        let body: unknown
+        try {
+          body = JSON.parse(line)
+        } catch {
+          // A line cut off by a crash costs its own request, not the session's.
+          continue
+        }
         count(body)
         const messages = record(record(body)?.$set)?.messages
         if (Array.isArray(messages)) for (const message of messages) count(message)

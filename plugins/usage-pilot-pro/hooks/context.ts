@@ -10,27 +10,29 @@ import { contextCost, priceOf } from './pricing'
 
 const SECRETS: readonly (readonly [string, RegExp])[] = [
   // A key whose end line was cut off is taken out to the end of the text: half a key is still a key.
-  ['private key', /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g],
+  ['private key', /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)/g],
   // With a digit in it: sk_buff_queue_purge_reason is a name, not a key.
   ['API key', /\b(?:sk|pk|rk)[-_](?:ant-|proj-|live[-_]|test[-_])?(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{20,}\b/g],
   ['GitLab token', /\bglpat-[A-Za-z0-9_-]{20,}/g],
   ['npm token', /\bnpm_[A-Za-z0-9]{36}\b/g],
   ['GitHub token', /\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})\b/g],
   ['AWS key', /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g],
-  ['Slack token', /\bxox[abprs]-[A-Za-z0-9-]{10,}\b/g],
+  ['Slack token', /\b(?:xox[abprs]|xapp)-[A-Za-z0-9-]{10,}\b/g],
+  ['Hugging Face token', /\bhf_[A-Za-z0-9]{30,}\b/g],
   ['Google key', /\bAIza[A-Za-z0-9_-]{30,}\b/g],
   ['JWT', /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g],
   ['bearer token', /\b(Bearer\s+)[A-Za-z0-9._~+/-]{20,}=*/gi],
-  ['basic auth', /\b(Basic\s+)[A-Za-z0-9+/]{12,}={0,2}/g],
+  // Base64 mixes cases or holds a digit; "Basic authentication" is prose.
+  ['basic auth', /\b(Basic\s+)(?=[A-Za-z0-9+/]*(?:\d|[a-z][A-Z]|=))[A-Za-z0-9+/]{12,}={0,2}/g],
   // The user may be empty (redis://:secret@host), and a password may hold # or ? unencoded.
   ['password in a URL', /(\b[a-z][a-z0-9+.-]{0,30}:\/\/[^\s:/@]{0,200}:)(?!\d{1,5}(?:[/?#\s]|$))[^\s/]{3,300}(@)/gi],
   // A quoted value is taken whole, words and all: a passphrase of several words is the shape this plugin recommends.
-  ['secret value', /((?:passwor[dt]|kennwort|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret|passphrase)(?:[_-]?(?:key|id|value))?["']?\s*[=:]\s*)(["'])(?!\[redacted)[^"'\n]{6,}\2/gi],
+  ['secret value', /((?:passwor[dt]|kennwort|passwd|pwd|[_-]pass|secret|token|(?:api|access|private|encryption|signing)[_-]?key|client[_-]?secret|passphrase)(?:[_-]?(?:key|id|value))?(?:[_-]?base)?["']?\s*[=:]\s*)(["'])(?!\[redacted)[^"'\n]{6,}\2/gi],
   // As a command's flag, with a space where the others have = or a colon.
-  ['secret value', /((?:--?(?:password|passwd|token|secret|passphrase)|\bcurl\b[^\n|;]{0,200}?\s-u)\s+)(?!\[redacted)(?=\S*[\d!@#$%^&*_+:-])\S{6,}/gi],
+  ['secret value', /((?:--?(?:password|passwd|token|secret|passphrase|api[_-]?key|access[_-]?key)|\bcurl\b[^\n|;]{0,200}?\s-u)\s+)(?!\[redacted)(?=\S*[\d!@#$%^&*_+:-])\S{6,}/gi],
   // The name may be the end of a longer one (PGPASSWORD, accessToken, dbPassword).
   // A value after a credential's name counts only if it looks like one: a digit or symbol in it, and not one already taken out above.
-  ['secret value', /((?:passwor[dt]|kennwort|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret|passphrase)(?:[_-]?(?:key|id|value))?["']?\s*[=:]\s*["']?)(?!\[redacted|[\/~.])(?=[^\s"',;]*[\d!@#$%^&*_+-])[^\s"',;]{6,}/gi],
+  ['secret value', /((?:passwor[dt]|kennwort|passwd|pwd|[_-]pass|secret|token|(?:api|access|private|encryption|signing)[_-]?key|client[_-]?secret|passphrase)(?:[_-]?(?:key|id|value))?(?:[_-]?base)?["']?\s*[=:]\s*["']?)(?!\[redacted|[\/~.])(?=[^\s"',;]*[\d!@#$%^&*_+-])[^\s"',;]{6,}/gi],
 ]
 
 /**
@@ -243,8 +245,10 @@ export function bloatDiff(before: Bloat | null, after: Bloat | null): string[] {
   if (!after) return ['The context has not been measured yet: open the Context tab and press Measure.']
   if (!before) return [`Measured once, at ${tok(after.total)} tokens. Measure again later to see what changed.`]
   const kinds = new Map(before.kinds.map(k => [k.kind, k.tokens]))
-  const moved = after.kinds
-    .map(k => ({ kind: k.kind, diff: k.tokens - (kinds.get(k.kind) ?? 0) }))
+  const there = new Set(after.kinds.map(k => k.kind))
+  // A kind that is not listed any more is gone, unless the list is full and it only fell off its end.
+  const gone = after.kinds.length < 12 ? before.kinds.filter(k => !there.has(k.kind)) : []
+  const moved = [...after.kinds.map(k => ({ kind: k.kind, diff: k.tokens - (kinds.get(k.kind) ?? 0) })), ...gone.map(k => ({ kind: k.kind, diff: -k.tokens }))]
     .filter(k => Math.abs(k.diff) >= 500)
     .sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff))
   const total = after.total - before.total
@@ -318,7 +322,7 @@ export function clarifyLines(prompt: string): string[] {
 
 /** Whether a prompt holds several tasks that could run apart. */
 export function splitLines(prompt: string): string[] {
-  const items = prompt.split(/\n\s*(?:[-*•]|\d+[.)])\s+/).slice(1).map(s => s.trim()).filter(s => s.length > 8)
+  const items = prompt.split(/(?:^|\n)\s*(?:[-*•]|\d+[.)])\s+/).slice(1).map(s => s.trim()).filter(s => s.length > 8)
   const chained = prompt.split(/\b(?:and then|after that|then also|danach|und dann|anschliessend|anschließend)\b/i).filter(s => s.trim().length > 12)
   const parts = items.length >= 3 ? items : chained.length >= 3 ? chained : []
   if (parts.length < 3) return ['This prompt reads as one task: nothing to split.']

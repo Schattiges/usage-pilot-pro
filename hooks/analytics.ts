@@ -457,7 +457,7 @@ export function projectLines(hist: History | null): string[] {
   return [
     ...compare(hist.projects, 'project'),
     ...(month.length > 0 ? ['This month:', ...[...month].sort((a, b) => b.usd - a.usd).slice(0, 5).map(r => `${r.label}: ${usd(r.usd)} · ${r.req} requests`)] : []),
-    'A project is the folder a chat ran in; a folder that was renamed or moved counts as a new one unless you map it (/usage-pro map).',
+    'A project is the folder a chat ran in; a folder that was renamed or moved counts as a new one unless you map it (the setting "Project map").',
   ]
 }
 
@@ -692,6 +692,9 @@ export function parseExport(text: string): { options: ExportOptions; rest: strin
 
 const FIELDS = ['req', 'input', 'output', 'cacheRead', 'write5m', 'write1h', 'usd'] as const
 
+/** The filter as a file names it: a project it was narrowed to is not named where names are left out. */
+const fileLabel = (f: Filter, names: boolean): string => (names || !f.project ? f.label : f.label.replace(/(^|, )project \S+?(?=, |$)/g, '$1one project (name left out)'))
+
 /** The filtered sums as a file's text. Project names go out as short hashes unless asked for by name. */
 export function exportText(sum: RangeSum, f: Filter, o: ExportOptions, now: number): string {
   const map = o.by === 'model' ? sum.models : o.by === 'project' ? sum.projects : sum.days
@@ -709,7 +712,7 @@ export function exportText(sum: RangeSum, f: Filter, o: ExportOptions, now: numb
     return [[o.by, ...FIELDS].join(','), ...rows.map(r => [o.by, ...FIELDS].map(k => cell((r as Record<string, unknown>)[k])).join(','))].join('\n') + '\n'
   }
 
-  return JSON.stringify({ kind: 'usage-pro-export', v: 1, at: new Date(now).toISOString(), filter: f.label, by: o.by, prices: 'API list prices, USD', projectNames: o.by === 'project' ? (o.names ? 'as on this computer' : 'hashed') : 'not included', rows }, null, 2) + '\n'
+  return JSON.stringify({ kind: 'usage-pro-export', v: 1, at: new Date(now).toISOString(), filter: fileLabel(f, o.names), by: o.by, prices: 'API list prices, USD', projectNames: o.by === 'project' ? (o.names ? 'as on this computer' : 'hashed') : 'not included', rows }, null, 2) + '\n'
 }
 
 export const METRICS = ['total', 'models', 'projects', 'days', 'cache'] as const
@@ -724,7 +727,7 @@ export function parseMetrics(text: string): { metrics: Metric[]; unknown: string
 
 /** A report to hand to someone else: only the parts chosen, and project names only when asked for. */
 export function reportText(sum: RangeSum, f: Filter, metrics: readonly Metric[], names: boolean, now: number): string {
-  const out = [`# Usage report: ${f.label}`, '', `Made ${dayKey(now)} on this computer. Costs are API list prices in USD, not what a subscription charges.`, '']
+  const out = [`# Usage report: ${fileLabel(f, names)}`, '', `Made ${dayKey(now)} on this computer. Costs are API list prices in USD, not what a subscription charges.`, '']
   const table = (head: string, rows: [string, Bucket][]): void => {
     out.push(`| ${head} | Cost | Requests | Output tokens |`, '| --- | ---: | ---: | ---: |', ...rows.map(([label, b]) => `| ${label.replace(/\|/g, '/')} | ${usd(b.usd)} | ${b.req} | ${tok(b.output)} |`), '')
   }

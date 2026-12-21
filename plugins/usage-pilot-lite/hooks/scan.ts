@@ -5,7 +5,7 @@
 
 import type { Bucket, History, HistoryRow } from '../types'
 import { basename, dayKey, dayLabel, daysBefore, dirname, hash, monthKey, monthLabel, weekKey, windowHolds, windowMs } from './fmt'
-import { costOf, modelLabel, ratesFor } from './pricing'
+import { costOf, modelLabel, ratesFor, rightCost, wasMispriced } from './pricing'
 import type { Rates } from './pricing'
 
 /** Usage by hour and model: rows of [hour, model, req, in, out, read, write5m, write1h, usd x 1e6]. */
@@ -117,6 +117,25 @@ export function foldAll(cache: ScanCache): Rows {
   return all.rows
 }
 
+/** Stored rows with the costs set right that an earlier version counted at another model's price. `step` is what column 0 counts. */
+export function rightRows(models: readonly string[], rows: number[][], step = HOUR): number[][] {
+  if (!models.some(wasMispriced)) return rows
+
+  return rows.map(r => {
+    const cost = rightCost(models[r[1] ?? 0] ?? '', r, (r[0] ?? 0) * step)
+
+    return cost === r[8] ? r : [...r.slice(0, 8), cost, ...r.slice(9)]
+  })
+}
+
+/** The usage log as stored, in the shape and at the prices it should have. */
+export function asLedger(stored: unknown): Rows {
+  const held = stored as Partial<Rows> | undefined
+  const models = held?.models ?? []
+
+  return { models, rows: rightRows(models, held?.rows ?? []) }
+}
+
 /**
  * Rows that came from outside this session (a device file, an imported store),
  * kept only where they have the shape of usage: nine finite, non-negative
@@ -127,23 +146,22 @@ export function cleanRows(x: unknown): Rows | undefined {
   if (typeof r !== 'object' || r === null || !Array.isArray(r.models) || !Array.isArray(r.rows)) return undefined
   const models = r.models.map(m => String(m).slice(0, 80))
 
-  return {
-    models,
-    rows: r.rows
-      .filter(
-        (row): row is number[] =>
-          Array.isArray(row) &&
-          row.length >= COLUMNS &&
-          row.slice(0, COLUMNS).every(n => typeof n === 'number' && Number.isFinite(n) && n >= 0) &&
-          Number.isInteger(row[1]) &&
-          (row[1] as number) < Math.max(1, models.length),
-      )
-      .map(row => row.slice(0, COLUMNS)),
-  }
+  const rows = r.rows
+    .filter(
+      (row): row is number[] =>
+        Array.isArray(row) &&
+        row.length >= COLUMNS &&
+        row.slice(0, COLUMNS).every(n => typeof n === 'number' && Number.isFinite(n) && n >= 0) &&
+        Number.isInteger(row[1]) &&
+        (row[1] as number) < Math.max(1, models.length),
+    )
+    .map(row => row.slice(0, COLUMNS))
+
+  return { models, rows: rightRows(models, rows) }
 }
 
 /** The hour that stands for a whole local day (its noon), or for a whole month (noon on the 15th). */
-function standIn(hour: number, isMonth: boolean): number {
+export function standIn(hour: number, isMonth: boolean): number {
   const d = new Date(hour * HOUR + HOUR / 2)
 
   return Math.floor(new Date(d.getFullYear(), d.getMonth(), isMonth ? 15 : d.getDate(), 12).getTime() / HOUR)
@@ -444,13 +462,24 @@ export function latestTtl(agg: Rows): '1h' | '5m' | undefined {
 
 // ------------------------------------------------------------ the cache of all files
 
-export function asCache(stored: unknown): ScanCache {
+/** `keepsAll` leaves entries without the shape of a reading in, for the import, which counts and names them. */
+export function asCache(stored: unknown, keepsAll = false): ScanCache {
   const c = stored as { v?: number; files?: Record<string, FileAgg>; gone?: unknown } | undefined
   // A cache of version 1 holds the same files, read whole: each is read again when it changes.
-  if ((c?.v !== 1 && c?.v !== 2) || !c.files) return { v: 2, files: {}, gone: {} }
+  if ((c?.v !== 1 && c?.v !== 2) || !c.files || typeof c.files !== 'object') return { v: 2, files: {}, gone: {} }
   const gone = typeof c.gone === 'object' && c.gone !== null && !Array.isArray(c.gone) ? (c.gone as Record<string, number>) : {}
 
-  return { v: 2, files: c.files, gone }
+  const files = Object.fromEntries(
+    Object.entries(c.files).flatMap(([path, agg]) => {
+      // One damaged entry must not stop every scan: it is left out, and its transcript is read again.
+      if (!Array.isArray(agg?.models) || !Array.isArray(agg.rows)) return keepsAll ? [[path, agg]] : []
+      if (!agg.models.some(m => typeof m === 'string' && wasMispriced(m)) || !agg.rows.every(Array.isArray)) return [[path, agg]]
+
+      return [[path, { ...agg, rows: rightRows(agg.models, agg.rows), ...(agg.fine ? { fine: rightRows(agg.models, agg.fine, FINE) } : {}) }]]
+    }),
+  )
+
+  return { v: 2, files, gone }
 }
 
 /** How many bytes of this transcript an archive already holds, where it was folded to save room. */
@@ -486,6 +515,9 @@ function archiver(cache: ScanCache) {
   }
 }
 
+/** How many transcripts that left the disk are remembered, in case they come back. */
+const KEEP_AWAY = 500
+
 /**
  * Carries over what `old` knew and `next` (the files read from disk now) lacks.
  * Claude Code deletes old transcripts: a file that is gone has its usage folded
@@ -495,23 +527,31 @@ function archiver(cache: ScanCache) {
  */
 export function carryOver(old: ScanCache, next: ScanCache, isWalkWhole: boolean, onDisk: ReadonlySet<string>): void {
   const archive = archiver(next)
+  const left: Record<string, number> = {}
   // Archives first, so a file archived below adds to what its folder already holds.
   for (const [path, agg] of Object.entries(old.files)) {
     if (isArchive(path)) archive(agg, path)
   }
   for (const [path, agg] of Object.entries(old.files)) {
     if (isArchive(path) || path in next.files) continue
-    if (isWalkWhole) archive(agg, path)
-    else next.files[path] = agg
+    if (isWalkWhole) {
+      archive(agg, path)
+      // Should the file come back (a folder moved away and restored), its archived part is not counted again.
+      left[hash(path)] = agg.at ?? agg.size
+    } else next.files[path] = agg
   }
-  // A file folded to save room is remembered while it stays on disk and has not been read again.
+  // A file folded to save room is remembered while it stays on disk and has not been read again; one
+  // that is gone from the disk only among the latest of those, so the list cannot grow without end.
   const here = new Set([...onDisk].map(hash))
   const read = new Set(Object.keys(next.files).map(hash))
   const gone: Record<string, number> = {}
+  const away: [string, number][] = []
   for (const [key, at] of Object.entries(old.gone ?? {})) {
-    if (!read.has(key) && (!isWalkWhole || here.has(key))) gone[key] = at
+    if (read.has(key)) continue
+    if (!isWalkWhole || here.has(key)) gone[key] = at
+    else away.push([key, at])
   }
-  next.gone = gone
+  next.gone = { ...gone, ...Object.fromEntries([...away, ...Object.entries(left)].slice(-KEEP_AWAY)) }
 }
 
 /**
@@ -599,6 +639,8 @@ export function addRow(b: Bucket, r: number[], rates: Rates): void {
   b.write1h += r[7] ?? 0
   b.usd += (r[8] ?? 0) / 1e6
   b.saved += ((r[5] ?? 0) * (rates.input - rates.read)) / 1e6
+  const premium = ((r[6] ?? 0) * (rates.write5m - rates.input) + (r[7] ?? 0) * (rates.write1h - rates.input)) / 1e6
+  if (premium !== 0) b.premium = (b.premium ?? 0) + premium
 }
 
 export function addBucket(into: Bucket, b: Bucket): void {
@@ -610,6 +652,7 @@ export function addBucket(into: Bucket, b: Bucket): void {
   into.write1h += b.write1h
   into.usd += b.usd
   into.saved += b.saved
+  if (b.premium) into.premium = (into.premium ?? 0) + b.premium
 }
 
 export type Windows = readonly { kind: string; resetsAt?: string }[]

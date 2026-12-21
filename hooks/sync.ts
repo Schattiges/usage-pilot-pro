@@ -12,7 +12,7 @@ import type { Envelope, KeyRing } from './crypt'
 import { dayKey, daysBefore, hash, usd, windowHolds } from './fmt'
 import { ratesFor } from './pricing'
 import { asShared } from './providers'
-import { addBucket, addRow, cleanRows, emptyBucket, merger, windowStarts } from './scan'
+import { addBucket, addRow, cleanRows, emptyBucket, merger, standIn, windowStarts } from './scan'
 import type { FileAgg, Rows, ScanCache, Windows } from './scan'
 
 const HOUR = 3_600_000
@@ -223,9 +223,20 @@ export function fitPart(local: Rows, now: number): SyncPart {
   return { at: now, models: local.models, rows: newestWithin(local.rows, PART_LIMIT, now) }
 }
 
+/**
+ * Whether a row's hours are in the shared part of the file already. A day rolled up since is dated to
+ * its noon (a month to its 15th), which may lie after the last folded hour though its usage does not.
+ */
+function isFolded(hour: number, foldedUpTo: number, now: number): boolean {
+  if (hour <= foldedUpTo) return true
+  const isRolled = (days: number): boolean => foldedUpTo < Math.floor((now - days * DAY) / HOUR)
+
+  return (isRolled(90) && hour === standIn(foldedUpTo, false)) || (isRolled(400) && hour === standIn(foldedUpTo, true))
+}
+
 /** The part a writer publishes: its rows but the hours a shared file has folded away already. */
-function ownPart(part: SyncPart, foldedUpTo: number | undefined): SyncPart {
-  return foldedUpTo === undefined ? part : { ...part, rows: part.rows.filter(r => (r[0] ?? 0) > foldedUpTo) }
+function ownPart(part: SyncPart, foldedUpTo: number | undefined, now: number): SyncPart {
+  return foldedUpTo === undefined ? part : { ...part, rows: part.rows.filter(r => !isFolded(r[0] ?? 0, foldedUpTo, now)) }
 }
 
 /** Tells two readings of a part apart without comparing every row. */
@@ -271,7 +282,7 @@ export function nextDoc(
 ): DeviceDoc {
   const parts: Record<string, SyncPart> = { ...(prev?.parts ?? {}) }
   const folded: Record<string, number> = { ...(prev?.folded ?? {}) }
-  parts[writer] = ownPart(part, folded[writer])
+  parts[writer] = ownPart(part, folded[writer], now)
 
   const base = merger(prev?.base ? { models: [...prev.base.models], rows: prev.base.rows.map(r => [...r]) } : undefined)
   for (const [other, theirs] of Object.entries(parts)) {
@@ -360,7 +371,9 @@ export function asExtra(x: unknown): DocExtra | undefined {
     }
     if (Object.keys(providers).length > 0) out.providers = providers
   }
-  if (typeof e.err === 'string' && e.err) out.err = e.err.replace(/[^\w .,:()'-]/g, '').slice(0, 120)
+  // A failure may name a file or an address: it is cut before the first, since where things lie stays on that computer.
+  const err = typeof e.err === 'string' ? e.err.replace(/(^|[\s"'`(=])(?:[a-z][\w+.-]*:\/\/|(?:[A-Za-z]:)?[\\/~](?=\S)).*$/s, '').trim() : ''
+  if (err) out.err = err.replace(/[^\w .,:()'-]/g, '').slice(0, 120)
 
   return Object.keys(out).length > 0 ? out : undefined
 }
@@ -696,6 +709,9 @@ async function unseal(pulled: Pulled, ring: KeyRing | undefined, report: SyncRep
   return [...plain.values(), ...opened.values()]
 }
 
+/** What of the extras tells two apart: not when another tool's logs were looked at, which is new every time. */
+const withoutLook = (e: DocExtra | undefined): unknown =>
+  e?.providers ? { ...e, providers: Object.fromEntries(Object.entries(e.providers).map(([name, p]) => [name, { ...p, at: 0 }])) } : e
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
 
 /**
@@ -734,11 +750,11 @@ export async function syncOnce(
     }
     // A device that was forgotten and is used again starts its file anew.
     const mine = found?.gone ? undefined : found
-    const own = ownPart(fitPart(local, now), mine?.folded?.[writer])
+    const own = ownPart(fitPart(local, now), mine?.folded?.[writer], now)
     const theirs = mine?.parts[writer]
     const wasSealed = report.sealed.includes(me.id)
     const isCurrent =
-      mine !== undefined && mine.name === me.name && theirs !== undefined && signature(theirs) === signature(own) && (isSharedKind(me.kind) || same(mine.extra, asExtra(more.extra))) && wasSealed === (more.seal !== undefined)
+      mine !== undefined && mine.name === me.name && theirs !== undefined && signature(theirs) === signature(own) && (isSharedKind(me.kind) || same(withoutLook(mine.extra), withoutLook(asExtra(more.extra)))) && wasSealed === (more.seal !== undefined)
     // (Sessions that share one file each have extras of their own: those alone are no reason to write it again every cycle.)
     // A session with nothing to add leaves a shared file alone.
     const hasNothing = isSharedKind(me.kind) && theirs === undefined && own.rows.length === 0
@@ -799,7 +815,8 @@ export function devicesOf(docs: readonly DeviceDoc[], me: DeviceInfo, writer: st
     if (mine.base) shared.add(mine.base)
     for (const [other, part] of Object.entries(mine.parts)) if (other !== writer) shared.add(part)
   }
-  shared.add(local, (mine?.folded?.[writer] ?? -1) + 1)
+  const folded = mine?.folded?.[writer]
+  shared.add(folded === undefined ? local : { models: local.models, rows: local.rows.filter(r => !isFolded(r[0] ?? 0, folded, now)) })
 
   return [{ info: me, seen: now, rows: shared.rows }, ...others]
 }

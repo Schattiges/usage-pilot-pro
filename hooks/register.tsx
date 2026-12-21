@@ -177,11 +177,12 @@ import type { WindowRatio } from './money'
 import { explain, featureLines, GLOSSARY, HELP, networkLines } from './help'
 import { CATEGORIES, isQuiet, noticeLines, quietHours } from './notices'
 import type { Notice } from './notices'
-import { contextCost, costOf, EFFORTS, estimateTurn, modelLabel, parseCustomRates, ratesFor, savedBy, setCustomRates, withWrites } from './pricing'
+import { contextCost, costOf, CURRENT, EFFORTS, estimateTurn, forgetModels, guessNote, modelLabel, noteModel, parseCustomRates, ratesFor, savedBy, setCustomRates, withWrites } from './pricing'
 import { causeText, diagnosticsReport, missCause, overheadLines, paceLines, PROFILE_FIELDS, profileDiff, profileSettings, readProfile, redact } from './pro'
 import type { Profile } from './pro'
 import {
   asCache,
+  asLedger,
   carryOver,
   coarsen,
   countedTo,
@@ -224,6 +225,8 @@ import {
   escalationLines,
   failureSignals,
   historyLines,
+  ladder,
+  ladderFor,
   parallelLines,
   parseProfile,
   perfLines,
@@ -278,6 +281,8 @@ const STATS = `${PLUGIN_ID}-stats`
 const PREFLIGHT = `${PLUGIN_ID}-preflight`
 const HANDOFF = `${PLUGIN_ID}-handoff`
 // Prompts a person typed: at the terminal, in the desktop app (an SDK host) or by Remote Control.
+/** Whether a turn's text is the prompt it was sent as: the app may add to a prompt, never shorten it. */
+const isSamePrompt = (text: string, prompt: string): boolean => text.trim() === prompt.trim() || (prompt.trim().length >= 12 && text.includes(prompt.trim().slice(0, 60)))
 const PERSON = new Set(['composer', 'sdk', 'bridge'])
 const HOUR = 3_600_000
 const MINUTE = 60_000
@@ -287,7 +292,7 @@ const LINK_KEY = 'sync-link'
 /** The tool Claude reads the usage with where a person asks in words, as in Cowork. */
 const REPORT_TOOL = 'mcp__usage-pro__usage_report'
 /** The version a device file names where the manifest cannot be read. */
-const VERSION = '2.0.0-alpha.4'
+const VERSION = '2.0.0-alpha.5'
 const CONTINUE = 'Continue this work from the handoff a previous chat wrote:\n\n'
 
 /** One handoff as the list keeps it: when, where, how good, and which chats it joins. Never its text. */
@@ -513,6 +518,8 @@ type Actions = {
   keep<T>(key: string, fn: (held: T | undefined) => T): Promise<unknown>
   /** The person is back after `gapMs` away: remembered, so keep-warm learns how long breaks last. */
   noteReturn(gapMs: number): Promise<void>
+  /** Looks again at the context and the cache after another chat was taken up in this process. */
+  takeUp(): void
   /** The import from Usage Pilot: `preview`, `apply`, `undo` or `list`, and which store. */
   importFrom(verb: string, which: string): Promise<string>
   profile(args: string): Promise<string>
@@ -559,11 +566,11 @@ export const register: Register = (on, options) => {
     currency: asCurrency(options.currency, options.currencyRate),
     projectBudgets: projectBudgets(String(options.projectBudgets ?? '')),
     autopilot: (['shadow', 'advise', 'apply'].find(x => x === options.autopilot) ?? 'off') as 'off' | 'shadow' | 'advise' | 'apply',
-    routeModels: allowlist(String(options.routeModels ?? 'haiku, sonnet, opus, fable')),
+    routeModels: String(options.routeModels ?? 'haiku, sonnet, opus, fable'),
     routeWeights: weights(String(options.routeWeights ?? '')),
     effortMin: String(options.effortMin ?? ''),
     effortMax: String(options.effortMax ?? ''),
-    subagentModel: allowlist(String(options.subagentModel ?? ''))[0] ?? '',
+    subagentModel: String(options.subagentModel ?? ''),
     routeLearning: options.routeLearning !== false,
     contextBudgetTokens: Math.max(0, Math.round(Number(options.contextBudgetTokens ?? 0)) || 0),
     // How many requests are kept across chats for the explorer: 0 keeps them for the running chat only.
@@ -598,7 +605,10 @@ export const register: Register = (on, options) => {
   const claudePlan = opt.plans.plans.find(p => p.provider === 'claude')
   const claudePrice = (t: number): number => (claudePlan ? priceAt(claudePlan, t).price : opt.subscriptionUsd)
   const claudeNote = (t: number): string => (claudePlan && priceAt(claudePlan, t).until !== undefined ? `Plan: ${planLine(claudePlan, t)}` : '')
-  const helperModelId = opt.helperModel === 'haiku' ? 'claude-haiku-5-5' : opt.helperModel
+  // Read anew each time: a family's newest model can change while the session runs.
+  const helperModelId = () => ladderFor(opt.helperModel) ?? opt.helperModel
+  const routeModels = () => allowlist(opt.routeModels, refused)
+  const subagentModel = () => allowlist(opt.subagentModel, refused)[0] ?? ''
   const prefsSnap = JSON.stringify({ k: opt.keepWarm, p: opt.preflight, b: opt.showBand, e: opt.edition })
 
   let act: Actions | undefined
@@ -616,6 +626,7 @@ export const register: Register = (on, options) => {
   // The person's own prices, where set: what does not parse prices nothing, and is named once at the start.
   const custom = parseCustomRates(String(options.customPrices ?? ''))
   setCustomRates(custom.revisions)
+  forgetModels()
   noticeCfg.muted = new Set(String(options.muteNotices ?? '').toLowerCase().split(/[,;\s]+/).filter(Boolean))
   noticeCfg.quiet = quietHours(String(options.quietHours ?? ''))
   noticeCfg.isDesktop = options.desktopNotices === true
@@ -638,7 +649,10 @@ export const register: Register = (on, options) => {
   let turn = { usd: 0, steps: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, startedAt: 0 }
   let sessionBudgetAt = 0
   // ---- routing: what the policy picked for the running turn, and what holds it back
-  let turnRoute: { id: string; model?: string; effort?: string } | undefined
+  type TurnRoute = { id: string; model?: string; effort?: string }
+  let turnRoute: TurnRoute | undefined
+  /** What was picked for a prompt whose turn has not begun: it may wait in the preflight pane, so it is tied to its text. */
+  let pendingRoute: (TurnRoute & { text: string }) | undefined
   let lastRoute: { route: Route; from: string; at: number } | undefined
   let lastSignals: string[] = []
   let isRouteHeld = false
@@ -716,10 +730,61 @@ export const register: Register = (on, options) => {
   let isBudgetTold = false
   let personModel = ''
   const refused = new Set<string>()
+  /** The models used on this computer, by id, and those whose guessed price was said in this session. */
+  const usedModels = new Set<string>()
+  const guessTold = new Set<string>()
+  const noteUsed = (model: string): void => {
+    usedModels.add(model)
+    noteModel(model)
+  }
   /** Requests of the running turn, subagents included, and whether it was called out already. */
   let turnRequests = 0
   let isRunawayTold = false
   const alerted = new Set<string>()
+  /** The effort the running turn's last main request went out with. */
+  let ranEffort: string | undefined
+  /** This chat's last finished turn with a routing decision: the one a rating is for. */
+  let lastRated = ''
+
+  /**
+   * Forgets what belonged to one chat. Called when the plugin starts, and when a chat ends inside a running
+   * process: after /clear or /resume the app goes on under a new session id and fires no session.start.
+   */
+  const forgetChat = (t: number, id: string): void => {
+    notices.length = 0
+    noticeCfg.isChatQuiet = false
+    sessionBudgetAt = 0
+    isRouteHeld = false
+    turnRoute = undefined
+    pendingRoute = undefined
+    lastRoute = undefined
+    lastSignals = []
+    lastRated = ''
+    personModel = ''
+    refused.clear()
+    guessTold.clear()
+    firedRules.clear()
+    progress = undefined
+    dismissedWaste.length = 0
+    delete chat.keepWarm
+    compactions.length = 0
+    earlierBloat = null
+    coolingAlertedFor = 0
+    hasSuggestedHandoff = false
+    isBudgetTold = false
+    advisedAt = 0
+    compacted = undefined
+    wasCompacted = false
+    pendingEstimate = undefined
+    turnEstimate = undefined
+    isTurnActive = false
+    sessionKey = hash(`${id}:${t}`).slice(0, 6)
+    sessionAt = t
+    reqs = []
+    toolLog.length = 0
+    agents.clear()
+    happened.length = 0
+  }
 
   function withUsage(
     l: Live,
@@ -846,15 +911,7 @@ export const register: Register = (on, options) => {
     const startNo = ++generation
     /** False once the session ended or another began in this module: what was scheduled before does nothing more. */
     const isLive = (): boolean => startNo === generation
-    // The list of notices is this session's own, and so is what was held, refused or told for the chat before a /clear.
-    notices.length = 0
-    sessionBudgetAt = 0
-    isRouteHeld = false
-    turnRoute = undefined
-    personModel = ''
-    refused.clear()
-    compactions.length = 0
-    coolingAlertedFor = 0
+    forgetChat(t0, '')
     if (custom.errors.length > 0) say($, 'info', `Custom prices: ${custom.errors.join('; ')}. The built-in price is used for those.`, 'warning')
 
     let isPinging = false
@@ -881,6 +938,7 @@ export const register: Register = (on, options) => {
     let lastSyncAt = 0
     /** A scan found usage that no sync has published yet: kept until one has, so a change seen too soon after a sync is not forgotten. */
     let hasUnpublished = false
+    let hasNewLedger = false
     let syncedAt = 0
     let syncError = ''
     /** What this device used, by hour and model: what it publishes. */
@@ -892,8 +950,7 @@ export const register: Register = (on, options) => {
     const gist: GistState = { docs: [] }
     const surface = await $.session.surface()
     // This mod's own log of every request it saw: the history where no transcripts exist (Cowork).
-    const storedLedger = (await $.store.get(LEDGER_KEY)) as { models?: string[]; rows?: number[][] } | undefined
-    let ledger: Rows = { models: storedLedger?.models ?? [], rows: storedLedger?.rows ?? [] }
+    let ledger: Rows = asLedger(await $.store.get(LEDGER_KEY))
     /** What this session added to the log since it last saved it. */
     let unsaved: Rows = { models: [], rows: [] }
     const attachments = new Map<number, readonly PromptSubmitAttachment[]>()
@@ -1521,12 +1578,13 @@ export const register: Register = (on, options) => {
         const isLedger = Object.keys(cache.files).length === 0
         // Another session may have added to the log since this one read it.
         if (isLedger && !isLedgerDirty) {
-          const there = (await $.store.get(LEDGER_KEY)) as { models?: string[]; rows?: number[][] } | undefined
-          if (there?.models && there.rows) ledger = { models: there.models, rows: there.rows }
+          const there = asLedger(await $.store.get(LEDGER_KEY))
+          if (there.rows.length > 0) ledger = there
         }
         // Where the log is the history, the log an import brought is part of it.
         const logged = merger({ models: [...ledger.models], rows: ledger.rows.map(r => [...r]) })
         if (isLedger && layer) logged.add(layer.ledger)
+        for (const agg of [...Object.values(cache.files), ledger]) agg.models.forEach(noteUsed)
         const own: FileAgg = {
           size: 0,
           mtimeMs: 0,
@@ -1572,7 +1630,9 @@ export const register: Register = (on, options) => {
         // Publish what changed after a few minutes; look for the other devices' news every quarter hour.
         // A cloud session's machine may be gone by then: it publishes as soon as it has something new.
         // After a failure each device waits a little differently (up to a tenth longer), so several do not all try again at once.
-        hasUnpublished ||= changed !== 0
+        // Without transcripts (Cowork) the request log is the history: a new request there is news too.
+        hasUnpublished ||= changed !== 0 || hasNewLedger
+        hasNewLedger = false
         if (isSyncDue(t)) later(sync)
       } finally {
         isScanning = false
@@ -1712,7 +1772,8 @@ export const register: Register = (on, options) => {
         // Other sessions write the same log (Cowork runs several at once): add to what is there
         // now, and write only if nobody wrote in between. Old hours are rolled up, never dropped.
         const all = await change<Rows>(LEDGER_KEY, there => {
-          const sum = merger({ models: [...(there?.models ?? [])], rows: (there?.rows ?? []).map(r => [...r]) })
+          const held = asLedger(there)
+          const sum = merger({ models: [...held.models], rows: held.rows.map(r => [...r]) })
           sum.add(mine)
 
           return coarsen(sum.rows, t)
@@ -1790,6 +1851,7 @@ export const register: Register = (on, options) => {
       return t - lastSyncAt >= syncWait(opt.syncMode, opt.syncMinutes, hasUnpublished, syncFailures, isSharedKind(me.kind)) * jitter
     }
 
+    let hasStatus = false
     const tick = async (): Promise<void> => {
       const t = await $.clock.now()
       const p0 = isProfiling ? performance.now() : 0
@@ -1807,7 +1869,13 @@ export const register: Register = (on, options) => {
       if (hasScanned && opt.otherProviders !== 'off') later(() => refreshProviders(t))
       await checkOffers(t).catch(quiet('plans'))
       await saveLedger()
-      if (surface === 'terminal') {
+      const isStatusShown = (await read($, prefsAtom)).showBand && !isSteppedBack && !(await read($, pilotAtom))
+      if (surface === 'terminal' && !isStatusShown && hasStatus) {
+        hasStatus = false
+        $.ui.status(undefined)
+      }
+      if (surface === 'terminal' && isStatusShown) {
+        hasStatus = true
         const l = await read($, liveAtom)
         const cache = cacheState(l, t)
         const limits = l.rateLimits.map(w => `${windowShort(w.kind)} ${limitPct(w)}`).join(' · ')
@@ -1867,7 +1935,7 @@ export const register: Register = (on, options) => {
         effort: 'low',
         timeoutMs: 60_000,
       })
-      const helperUsd = costOf(r.usage, helperModelId)
+      const helperUsd = costOf(r.usage, helperModelId())
       await update($, liveAtom, x => ({
         ...x,
         ownUsd: x.ownUsd + helperUsd,
@@ -1886,7 +1954,7 @@ export const register: Register = (on, options) => {
         steps: a.steps ?? 3,
         output: a.outputTokens ?? 1_500,
         isCold: !cache.isWarm,
-        model: l.model || 'claude-opus-5-5',
+        model: l.model || CURRENT.opus,
       }
       const cal = calibrate(asCalibration(await $.store.get('preflight-cal')))
       const better = a.improved && a.improved !== text.trim() ? a.improved : undefined
@@ -1919,7 +1987,7 @@ export const register: Register = (on, options) => {
         // The helper reads the prompt and the end of the conversation, and answers in about a page.
         const askUsd = costOf(
           { input_tokens: Math.ceil(text.length / 4) + 4_000, output_tokens: 1_200, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
-          helperModelId,
+          helperModelId(),
         )
         await update($, preflightAtom, () => ({ id, text, status: 'confirm' as const, askUsd, chosenEffort: 'keep' }))
         await $.ui.open({ id: PREFLIGHT, title: 'Preflight' })
@@ -2016,7 +2084,7 @@ export const register: Register = (on, options) => {
           maxTokens: 3_000,
           timeoutMs: 120_000,
         })
-        cost += costOf(c.usage, helperModelId)
+        cost += costOf(c.usage, helperModelId())
         text = c.isAnswered ? c.text.trim() : ''
         if (!text) {
           // What the two tries cost is counted although nothing came of them.
@@ -2182,6 +2250,10 @@ export const register: Register = (on, options) => {
       // The transcripts the import marked as partly counted are read whole again.
       const marks = new Set(layer.marks)
       if (marks.size > 0) {
+        // Only transcripts that are there to be read again are let go.
+        if (!lastWalk) await runScan()
+        const walk = lastWalk
+        if (!walk) return 'The transcripts could not be read just now, so nothing was undone. Try again in a moment.'
         await change<unknown>(SCAN_KEY, held => {
           const cache = asCache(held)
           const gone: Record<string, number> = {}
@@ -2189,7 +2261,11 @@ export const register: Register = (on, options) => {
             if (!marks.has(key)) gone[key] = at
           }
 
-          return { ...cache, gone }
+          // Marks this plugin had set itself stand again, and what was read from a mark on is read anew.
+          for (const key of marks) if (layer.was?.[key] !== undefined) gone[key] = layer.was[key]
+          const files = Object.fromEntries(Object.entries(cache.files).filter(([path]) => !marks.has(hash(path)) || !walk.onDisk.has(path)))
+
+          return { ...cache, files, gone }
         })
       }
       await $.store.delete(LEGACY_KEY)
@@ -2810,7 +2886,7 @@ export const register: Register = (on, options) => {
       scheduleScan,
       finish: async () => {
         await saveLedger()
-        if (!isSharedKind(me.kind) || target.kind === 'off') return
+        if (!isSharedKind(me.kind) || target.kind === 'off' || opt.syncMode === 'manual') return
         await runScan()
         await sync()
       },
@@ -2839,6 +2915,7 @@ export const register: Register = (on, options) => {
         merger(ledger).add(one)
         merger(unsaved).add(one)
         isLedgerDirty = true
+        hasNewLedger = true
       },
       saveLedger,
       measureContext: async () => {
@@ -2856,8 +2933,16 @@ export const register: Register = (on, options) => {
         await analyze(p.id, p.text)
       },
       confirmHandoff: async () => {
-        const h = await read($, handoffAtom)
-        await startHandoff(h?.focus ?? '', true)
+        // Taken in the same step as it is looked at: a second press finds it under way and starts no second paid call.
+        let focus: string | undefined
+        await update($, handoffAtom, h => {
+          focus = undefined
+          if (h?.status !== 'confirm') return h
+          focus = h.focus ?? ''
+
+          return { ...h, status: 'writing' as const }
+        })
+        if (focus !== undefined) await startHandoff(focus, true)
       },
       refreshUsage,
       retryPreflight: async () => {
@@ -2885,7 +2970,8 @@ export const register: Register = (on, options) => {
         await update($, liveAtom, l => ({ ...l, pendingEffort: effort, pendingText: effort ? got.text : undefined }))
         const files = attachments.get(got.p.id)
         attachments.delete(got.p.id)
-        bypassOnce = true
+        // Its origin is this plugin's, so it is not checked again; no flag is left standing for the next prompt.
+        if (pendingRoute) pendingRoute.text = got.text
         await $.prompt.submit(files ? { text: got.text, attachments: files, asUser: true } : { text: got.text, asUser: true })
       },
       editPreflight: async which => {
@@ -2898,7 +2984,7 @@ export const register: Register = (on, options) => {
       },
       cancelPreflight: async () => {
         // What routing picked for the prompt that is dropped here is not left standing for the next one.
-        if (!isTurnActive) turnRoute = undefined
+        pendingRoute = undefined
         const dropped = await read($, preflightAtom)
         if (dropped) attachments.delete(dropped.id)
         await update($, preflightAtom, () => null)
@@ -2974,6 +3060,7 @@ export const register: Register = (on, options) => {
       setEdition,
       keep: change,
       noteReturn,
+      takeUp: () => undefined,
       importFrom,
       profile,
       diagnostics,
@@ -3000,9 +3087,6 @@ export const register: Register = (on, options) => {
     const fails = (Number(boot.fails) || 0) + (boot.pendingAt && t0 - boot.pendingAt > 2 * MINUTE ? 1 : 0)
     isSafe = opt.safeMode || fails >= 3
     await $.store.set('boot', { fails, pendingAt: t0 })
-    firedRules.clear()
-    progress = undefined
-    dismissedWaste.length = 0
     if (isSafe) {
       say($, 'info', `Safe mode is on${opt.safeMode ? '' : ', because the last starts did not finish'}: the usage views work, and keep-warm, preflight by itself, routing, sync and the request log are held. ${opt.safeMode ? 'The setting "Safe mode" turns it off.' : '/usage-diagnostics log shows what failed; the next start that finishes ends it.'}`, 'warning')
     }
@@ -3016,8 +3100,6 @@ export const register: Register = (on, options) => {
     }
     lang = detectLang(opt.language, [await $.env.get('LC_ALL'), await $.env.get('LC_MESSAGES'), await $.env.get('LANGUAGE'), await $.env.get('LANG'), locale])
     manifest = declared(await $.fs.read(`${$.plugin.root}/.claude-plugin/plugin.json`).catch(() => ''))
-    delete chat.keepWarm
-    noticeCfg.isChatQuiet = false
     for (const problem of opt.band.errors) say($, 'info', `Usage bar settings: ${problem}.`, 'warning')
     // The account as a short hash of its id: enough to tell two apart, and nothing that names a person.
     const who = await $.session.identity().catch(() => undefined)
@@ -3028,12 +3110,7 @@ export const register: Register = (on, options) => {
     const ownId = await $.session.id().catch(() => '')
     seenCaps.sessionId = ownId !== ''
     sessionKey = hash(`${ownId}:${t0}`).slice(0, 6)
-    sessionAt = t0
-    reqs = []
     newReqs = []
-    toolLog.length = 0
-    agents.clear()
-    happened.length = 0
     if (hadPlainToken) {
       $.ui.toast(
         'A GitHub token an older version kept in plain text was removed from the plugin store. To keep syncing through the gist, paste a token into the setting "Device sync: GitHub token", and consider replacing the old one on github.com.',
@@ -3060,7 +3137,8 @@ export const register: Register = (on, options) => {
     await update($, nowAtom, () => t)
 
     // A resumed chat: start the cache clock at its last reply, so a hot cache shows hot.
-    try {
+    const readResumed = async (): Promise<void> => {
+      const t = await $.clock.now()
       const { transcriptPath } = await $.session.info()
       if (transcriptPath && (await read($, liveAtom)).lastRefreshAt === 0) {
         const stat = await $.fs.stat(transcriptPath)
@@ -3078,8 +3156,17 @@ export const register: Register = (on, options) => {
           refreshSource: l.lastRefreshAt ? l.refreshSource : at ? ('resumed' as const) : undefined,
         }))
       }
-    } catch {
-      // a new chat has no transcript yet
+    }
+    // A new chat has no transcript yet: that is no failure.
+    await readResumed().catch(() => undefined)
+    // Another chat taken up in this process: its id and its file stand a moment after the one before has ended.
+    act.takeUp = () => {
+      $.clock.after(1_000, () => {
+        if (!isLive()) return
+        refreshUsage()
+          .then(readResumed)
+          .catch(quiet('session'))
+      })
     }
 
     // A new chat in a folder whose last chat left a handoff: say so, once.
@@ -3114,8 +3201,9 @@ export const register: Register = (on, options) => {
 
   on('session.end', async ($, e, next) => {
     await act?.finish().catch(quietly('session end'))
-    // The timers of the session that ends stop here; a /clear starts its own with the next session.start.
-    generation += 1
+    // After /clear and /resume the process goes on and no session.start follows: the timers go on with it.
+    const isGoingOn = e.reason === 'clear' || e.reason === 'resume'
+    if (!isGoingOn) generation += 1
     // An orderly end is no failed start, however short the session was: only a start that never got this far counts towards safe mode.
     try {
       const boot = ((await $.store.get('boot')) ?? {}) as { fails?: number }
@@ -3123,13 +3211,10 @@ export const register: Register = (on, options) => {
     } catch {
       // no store at the very end: the next start reads what stands
     }
-    if (e.reason === 'clear') {
-      hasSuggestedHandoff = false
+    if (isGoingOn) {
+      forgetChat(await $.clock.now(), e.sessionId)
       await update($, turnCostsAtom, () => [])
-      isBudgetTold = false
-      advisedAt = 0
-      compacted = undefined
-      wasCompacted = false
+      await update($, bloatAtom, () => null)
       await update($, liveAtom, l => ({
         ...EMPTY_LIVE,
         model: l.model,
@@ -3140,6 +3225,7 @@ export const register: Register = (on, options) => {
         rateLimits: l.rateLimits,
         samples: l.samples,
       }))
+      if (e.reason === 'resume') act?.takeUp()
     }
 
     return next(e)
@@ -3177,13 +3263,16 @@ export const register: Register = (on, options) => {
     await update($, liveAtom, l => withUsage(l, e.context, e.rateLimits, e.cost?.usd, t))
 
     for (const w of e.rateLimits) {
-      for (const level of [75, 90]) {
-        const key = `${w.kind}:${w.resetsAt ?? ''}:${level}`
-        if (w.percentUsed < level || alerted.has(key)) continue
-        alerted.add(key)
+      // The person's reserve counts as used: a limit is near its end that much earlier. The highest level passed is said, once.
+      const passed = [75, 90].filter(x => w.percentUsed >= Math.max(1, x - opt.reservePercent))
+      const isNew = passed.some(x => !alerted.has(`${w.kind}:${w.resetsAt ?? ''}:${x}`))
+      for (const x of passed) alerted.add(`${w.kind}:${w.resetsAt ?? ''}:${x}`)
+      const level = passed[passed.length - 1]
+      if (level !== undefined && isNew) {
         const resets = w.resetsAt ? Date.parse(w.resetsAt) : NaN
         say($, 'limits', 
           `${windowName(w.kind)} at ${w.percentUsed}%` +
+            (opt.reservePercent > 0 ? ` (you keep ${opt.reservePercent}% in reserve)` : '') +
             (Number.isFinite(resets) ? `, resets in ${dur(resets - t)}.` : '.') +
             (level >= 90 ? ' Lower the effort or save big tasks for later.' : ''),
           level >= 90 ? 'urgent' : 'warning',
@@ -3218,13 +3307,18 @@ export const register: Register = (on, options) => {
       turn = { usd: 0, steps: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, startedAt: t }
       turnRequests = 0
       isRunawayTold = false
+      ranEffort = undefined
+      // A route goes to the prompt it was picked for and to no other: one still waiting in the preflight pane keeps its own.
+      const route = pendingRoute && isSamePrompt(e.text, pendingRoute.text) ? pendingRoute : undefined
+      if (route) pendingRoute = undefined
+      turnRoute = route && { id: route.id, model: route.model, effort: route.effort }
       turnEstimate = pendingEstimate
       pendingEstimate = undefined
       await update($, liveAtom, l => {
         const isPicked =
           l.pendingEffort !== undefined &&
           l.pendingText !== undefined &&
-          (e.text.trim() === l.pendingText.trim() || e.text.includes(l.pendingText.slice(0, 60)))
+          isSamePrompt(e.text, l.pendingText)
 
         return {
           ...l,
@@ -3328,11 +3422,12 @@ export const register: Register = (on, options) => {
       const routed = EFFORTS.find(x => x === turnRoute?.effort)
       // An effort the person picked in the preflight pane, or auto effort said it would use, stands.
       if (routed && !level && typeof e.effort === 'string') input = { ...input, effort: routed }
-    } else if (isProNow && opt.subagentModel && opt.autopilot === 'apply' && !isRouteHeld && !refused.has(opt.subagentModel) && !isSafe && !(await read($, prefsAtom)).isStopped) {
+    } else if (isProNow && subagentModel() && opt.autopilot === 'apply' && !isRouteHeld && !refused.has(subagentModel()) && !isSafe && !(await read($, prefsAtom)).isStopped) {
       // Subagents go to the model the person named for them, and only in the mode that may change requests.
-      input = { ...input, model: opt.subagentModel }
+      input = { ...input, model: subagentModel() }
     }
     let result
+    if (isMain && typeof input.effort === 'string') ranEffort = input.effort
     try {
       result = yield* next(input)
     } catch (err) {
@@ -3342,12 +3437,19 @@ export const register: Register = (on, options) => {
       // A model this account cannot use is left alone from here on, and the request goes out as it came.
       refused.add(input.model)
       say($, 'turn', `Routing could not use ${modelLabel(input.model)} here, so the request went to ${modelLabel(e.model)}. It will not be tried again this session.`, 'warning')
+      if (isMain && typeof e.effort === 'string') ranEffort = e.effort
       result = yield* next(e)
     }
     // A request went out: the engine counts the context anew from its answer.
     if (isMain) compacted = undefined
     if (!result.usage) return result
     const usage = withWrites(result.usage)
+    noteUsed(usage.model)
+    const guess = guessTold.has(usage.model) ? undefined : guessNote([usage.model])
+    if (guess) {
+      guessTold.add(usage.model)
+      say($, 'info', guess)
+    }
     act?.ledgerAdd(usage, started)
     if (isTracking()) {
       const seen: Req = {
@@ -3491,7 +3593,7 @@ export const register: Register = (on, options) => {
       const prompt = done.cacheRead + done.input + done.cacheWrite
       const hit = prompt > 0 ? done.cacheRead / prompt : 0
       const sized = (await read($, liveAtom)).contextTokens
-      const tag: TurnTag = { at: t, ms: done.ms, usd: done.usd, steps: done.steps, hit, effort: applied, ...(sized ? { ctx: sized } : {}) }
+      const tag: TurnTag = { at: t, ms: done.ms, usd: done.usd, steps: done.steps, hit, effort: ranEffort ?? applied, ...(sized ? { ctx: sized } : {}) }
       await update($, turnCostsAtom, list => [...list, tag].slice(-300))
       const predicted = turnEstimate
       turnEstimate = undefined
@@ -3500,7 +3602,9 @@ export const register: Register = (on, options) => {
       }
       // The person's own rules: each says its text once a chat, while it holds. A rule changes nothing.
       if (isProNow && !isSafe && ownRules.rules.length > 0) {
-        const scope = withMetrics(scopeOf(await read($, liveAtom), await read($, historyAtom), await read($, turnCostsAtom)), ownMetrics.metrics)
+        const devices = await read($, devicesAtom)
+        const all = devices !== null && devices.target !== 'off' && devices.rows.length > 1 ? await read($, allHistoryAtom) : null
+        const scope = withMetrics(scopeOf(await read($, liveAtom), all ?? (await read($, historyAtom)), await read($, turnCostsAtom)), ownMetrics.metrics)
         ownRules.rules.forEach((rule, i) => {
           if (firedRules.has(i) || !ruleHolds(rule, scope)) return
           firedRules.add(i)
@@ -3533,12 +3637,14 @@ export const register: Register = (on, options) => {
     const routedTurn = turnRoute
     turnRoute = undefined
     if (routedTurn && done.steps > 0 && act) {
+      lastRated = routedTurn.id
       const ran = (await read($, liveAtom)).model
       await act
         .keep<Decision[]>('decisions', held =>
           asDecisions(held).map(d =>
             d.id === routedTurn.id
-              ? { ...d, outcome: { usd: done.usd, steps: done.steps, ms: done.ms, model: ran, input: done.input, output: done.output, read: done.cacheRead, write: done.cacheWrite } }
+              ? // Where another model ran (the pick was refused, or the person chose), the routing was not applied.
+                { ...d, applied: d.applied && modelLabel(ran) === modelLabel(d.to), outcome: { usd: done.usd, steps: done.steps, ms: done.ms, model: ran, input: done.input, output: done.output, read: done.cacheRead, write: done.cacheWrite } }
               : d,
           ),
         )
@@ -3613,7 +3719,7 @@ export const register: Register = (on, options) => {
       const route = recommend({
         task,
         model: from,
-        allowed: opt.routeModels.filter(id => !refused.has(id)),
+        allowed: routeModels().filter(id => !refused.has(id)),
         effortMin: opt.effortMin,
         effortMax: opt.effortMax,
         contextTokens: l.contextTokens ?? 0,
@@ -3629,7 +3735,7 @@ export const register: Register = (on, options) => {
       const isApplied = opt.autopilot === 'apply' && !isRouteHeld && from !== ''
       const id = `${t.toString(36)}-${hash(`${prompt.length}:${t}`)}`
       lastRoute = { route, from, at: t }
-      turnRoute = isApplied ? { id, model: route.isChange ? route.model : undefined, effort: route.effort } : { id }
+      pendingRoute = { text: prompt, ...(isApplied ? { id, model: route.isChange ? route.model : undefined, effort: route.effort } : { id }) }
       await act
         .keep<Decision[]>('decisions', before => [
           ...asDecisions(before),
@@ -3901,7 +4007,12 @@ export const register: Register = (on, options) => {
     f.hist ? roiLines(f.hist, f.t, claudePrice(f.t), opt.billingDay, opt.planPrices, f.isEverywhere, claudeNote(f.t)) : NO_HISTORY,
   )
   topic('plans', 'your plans by provider, with the offers on them (a free week, a cheaper start) and when each ends', f => planLines(opt.plans.plans, opt.plans.errors, f.t))
-  topic('whatif', 'the same tokens at other prices: whatif [today|week|month|all]', f => (f.hist ? whatIfLines(...span(f.hist, f.args.trim())) : NO_HISTORY))
+  topic('whatif', 'the same tokens at other prices: whatif [today|week|month|all]', f => {
+    const word = f.args.trim().toLowerCase()
+    if (word && !['today', 'week', 'month', 'all'].includes(word)) return ['Usage: /usage-pro whatif [today|week|month|all].']
+
+    return f.hist ? whatIfLines(...span(f.hist, word)) : NO_HISTORY
+  })
   topic('split', 'where the cost went: output, cache reads, cache writes, input', f =>
     f.hist ? [...splitLines(f.hist.split?.month, 'this month'), ...splitLines(f.hist.split?.total, 'all time')] : NO_HISTORY,
   )
@@ -3915,7 +4026,7 @@ export const register: Register = (on, options) => {
     const w = f.live.warm
 
     return [
-      `Keep-warm is ${f.prefs.isStopped ? 'held by /usage-stop' : f.prefs.keepWarm ? `on, ${opt.keepWarmMode}` : 'off'}. It stops at ${opt.keepWarmStopPercent}% of a limit${opt.reservePercent > 0 ? ` less your ${opt.reservePercent}% reserve` : ''}, after ${opt.keepWarmMinutes} min past the cache's lifetime, and at ${opt.keepWarmDailyUsd > 0 ? usd(opt.keepWarmDailyUsd) : 'no cap'} a day.`,
+      `Keep-warm is ${f.prefs.isStopped ? 'held by /usage-stop' : (chat.keepWarm ?? f.prefs.keepWarm) ? `on, ${opt.keepWarmMode}${chat.keepWarm === undefined ? '' : ' (set for this chat)'}` : 'off'}. It stops at ${opt.keepWarmStopPercent}% of a limit${opt.reservePercent > 0 ? ` less your ${opt.reservePercent}% reserve` : ''}, after ${opt.keepWarmMinutes} min past the cache's lifetime, and at ${opt.keepWarmDailyUsd > 0 ? usd(opt.keepWarmDailyUsd) : 'no cap'} a day.`,
       `This chat: ${w.pings} ping${w.pings === 1 ? '' : 's'}, ${usd(w.usd)}.` + (w.note ? ` Now: ${w.note}.` : ''),
       w.pingUsd !== undefined && w.coldUsd !== undefined
         ? `The next ping would cost about ${usd(w.pingUsd)}; the cold start it avoids about ${usd(w.coldUsd)} more.` +
@@ -3925,7 +4036,6 @@ export const register: Register = (on, options) => {
     ]
   })
 
-  const ROUTES = ['claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'] as const
   const isWarmNow = (f: Facts) => cacheState(f.live, f.t).isWarm
   const readingAge = (f: Facts) => {
     const newest = f.live.samples.reduce((at, sample) => Math.max(at, sample.t), 0)
@@ -3939,7 +4049,7 @@ export const register: Register = (on, options) => {
     ...confidenceLines(f.live),
   ])
   topic('timeline', 'what happened to the cache in this chat, on one time axis', f => timelineLines(f.live, f.t))
-  topic('switch', 'what changing the model now would cost, with the cache counted', f => switchLines(f.live, isWarmNow(f), ROUTES))
+  topic('switch', 'what changing the model now would cost, with the cache counted', f => switchLines(f.live, isWarmNow(f), ladder().reverse()))
   topic('resets', 'when each limit resets and how much room is left', f => resetLines(f.live.rateLimits, f.t, opt.reservePercent, readingAge(f)))
   topic('untracked', 'whether the account counted usage that was not seen here', f => untrackedLines(f.ratios, f.live.rateLimits, f.hist?.windows ?? {}))
   topic('budgets', 'project budgets this month', f => (f.ownHist ? projectBudgetLines(f.ownHist, opt.projectBudgets) : NO_HISTORY))
@@ -3969,7 +4079,7 @@ export const register: Register = (on, options) => {
     recommend({
       task: classify(prompt),
       model: personModel || f.live.model,
-      allowed: opt.routeModels.filter(id => !refused.has(id)),
+      allowed: routeModels().filter(id => !refused.has(id)),
       effortMin: opt.effortMin,
       effortMax: opt.effortMax,
       contextTokens: f.live.contextTokens ?? 0,
@@ -3987,12 +4097,12 @@ export const register: Register = (on, options) => {
     if (word === 'history') return historyLines(f.decisions, clock)
     if (word === 'perf') return perfLines(f.decisions)
     if (word === 'savings') return savingsLines(f.decisions)
-    if (word === 'escalate') return escalationLines(lastSignals, personModel || f.live.model, f.live.effort, opt.routeModels, opt.effortMax)
+    if (word === 'escalate') return escalationLines(lastSignals, personModel || f.live.model, f.live.effort, routeModels(), opt.effortMax)
 
     return [
       `Routing is ${f.prefs.isStopped ? 'held by /usage-stop' : isRouteHeld ? 'held for this chat' : MODES[opt.autopilot]}.`,
-      `Allowed models: ${opt.routeModels.length > 0 ? opt.routeModels.map(modelLabel).join(', ') : 'none'}${refused.size > 0 ? ` (not usable here: ${[...refused].map(modelLabel).join(', ')})` : ''}. Effort between ${boundEffort('low', opt.effortMin, opt.effortMax)} and ${boundEffort('max', opt.effortMin, opt.effortMax)}.`,
-      `Weights: quality ${opt.routeWeights.quality}, cost ${opt.routeWeights.cost}, speed ${opt.routeWeights.speed}. Learning from your own results: ${opt.routeLearning ? 'on, local' : 'off'}. Subagents: ${opt.subagentModel ? `${modelLabel(opt.subagentModel)} in apply mode` : 'left as they are'}.`,
+      `Allowed models: ${routeModels().length > 0 ? routeModels().map(modelLabel).join(', ') : 'none'}${refused.size > 0 ? ` (not usable here: ${[...refused].map(modelLabel).join(', ')})` : ''}. Effort between ${boundEffort('low', opt.effortMin, opt.effortMax)} and ${boundEffort('max', opt.effortMin, opt.effortMax)}.`,
+      `Weights: quality ${opt.routeWeights.quality}, cost ${opt.routeWeights.cost}, speed ${opt.routeWeights.speed}. Learning from your own results: ${opt.routeLearning ? 'on, local' : 'off'}. Subagents: ${subagentModel() ? `${modelLabel(subagentModel())} in apply mode` : 'left as they are'}.`,
       `Recorded decisions: ${f.decisions.length}. /usage-pro routing why | history | perf | savings | escalate | hold | resume | reset`,
       'It classifies with rules on this computer and asks no model. After a failure it only advises: nothing is escalated by itself.',
     ]
@@ -4002,8 +4112,10 @@ export const register: Register = (on, options) => {
   )
   topic('parallel', 'subagents side by side or one after another: parallel <agents> <k tokens each>', f => {
     const [n = '3', k = '30'] = f.args.trim().split(/\s+/).filter(Boolean)
+    const each = Number(k.replace(/k$/i, ''))
+    if (!(Number(n) >= 1) || !(each > 0)) return ['Usage: /usage-pro parallel <agents> <thousand tokens each>, for example parallel 4 50.']
 
-    return parallelLines(Number(n), (Number(k) || 30) * 1000, f.live.model, ttlOf(f.live))
+    return parallelLines(Number(n), each * 1000, f.live.model, ttlOf(f.live))
   })
   topic('context', 'carry on, compact or hand off: what each costs from here, and how fast the context grows', f => [
     ...waysLines(contextFacts(f.live, f.turns, f.t)),
@@ -4199,7 +4311,7 @@ export const register: Register = (on, options) => {
         { name: 'Other devices', at: f.fleet.target === 'off' ? 0 : f.fleet.syncedAt, kind: 'reported', note: f.fleet.target === 'off' ? 'sync is off' : 'as each device last published', staleAfterMs: HOUR },
         { name: 'Cache timer', at: f.live.lastRefreshAt, kind: f.live.refreshSource === 'host' ? 'reported' : 'inferred', note: f.live.refreshSource === 'host' ? "the app's own clock" : 'from the last request that read or wrote the cache', staleAfterMs: f.live.ttlMs },
         { name: 'Context measurement', at: f.bloat?.at ?? 0, kind: 'estimated', note: f.bloat ? 'sizes estimated from text length' : 'press Measure in the Context tab', staleAfterMs: 20 * MINUTE },
-        { name: 'Prices', at: f.t, kind: 'estimated', note: `list prices from a table inside the plugin${custom.revisions.length > 0 ? `, with ${custom.revisions.length} of your own` : ''}: not looked up online`, staleAfterMs: Infinity },
+        { name: 'Prices', at: f.t, kind: 'estimated', note: `list prices from a table inside the plugin${custom.revisions.length > 0 ? `, with ${custom.revisions.length} of your own` : ''}: not looked up online${guessNote(usedModels) ? `. ${guessNote(usedModels)}` : ''}`, staleAfterMs: Infinity },
       ],
       f.t,
     )
@@ -4273,7 +4385,8 @@ export const register: Register = (on, options) => {
     const project = basename(cleanPath(cwd, '')) || 'this folder'
     const profileKey = `profile:${hash(cleanPath(cwd, '').toLowerCase())}`
     const profile = (await $.store.get(profileKey)) as ProjectProfile | undefined
-    const words = name === 'providers' ? e.args.trim().slice(asked.length).trimStart() : rest.join(' ').trim()
+    // A prompt keeps its line breaks: a list of tasks is read by them.
+    const words = ['providers', 'prompt', 'template'].includes(name) ? e.args.trim().slice(asked.length).trimStart() : rest.join(' ').trim()
     if (['sync', 'devices', 'accounts', 'account', 'storage', 'backup', 'restore', 'providers', 'notes', 'note', 'queue', 'forecast', 'learning', 'timing'].includes(name)) return { text: act ? await act.fleet(name, words) : STARTING }
     if (name === 'progress' && words) {
       const [verb = '', value = ''] = words.toLowerCase().split(/\s+/)
@@ -4367,14 +4480,15 @@ export const register: Register = (on, options) => {
       return { text: 'What preflight learned from past turns is deleted: its estimates are uncorrected again.' }
     }
     if (name === 'template') {
-      const [verb0 = '', key = '', ...body] = words.split(/\s+/)
+      const [verb0 = '', key = ''] = words.split(/\s+/)
+      const body = words.replace(/^\S+\s+\S+\s*/, '')
       const verb = verb0.toLowerCase()
       const held = ((await $.store.get('templates')) ?? {}) as Record<string, string>
       const names = Object.keys(held)
-      if (verb === 'save' && key && body.length > 0) {
+      if (verb === 'save' && key && body) {
         if (names.length >= 30 && !Object.hasOwn(held, key.toLowerCase())) return { text: 'Thirty templates are kept at most: delete one first.' }
         // A template is the person's own text, kept because they asked; a credential in it is taken out first.
-        const clean = redactSecrets(body.join(' '))
+        const clean = redactSecrets(body)
         await $.store.set('templates', { ...held, [key.toLowerCase()]: clean.text.slice(0, 4_000) })
 
         return { text: `Saved the template "${key.toLowerCase()}".${clean.count > 0 ? ` ${clean.count} likely credential${clean.count === 1 ? ' was' : 's were'} taken out of it.` : ''} /usage-pro template use ${key.toLowerCase()} puts it in the prompt.` }
@@ -4396,9 +4510,9 @@ export const register: Register = (on, options) => {
     // What changes something is done here; what only reports is a topic below.
     if (name === 'rate') {
       const rating = /^(good|bad)$/i.exec(words)?.[1]?.toLowerCase() as 'good' | 'bad' | undefined
-      const last = [...decisions].reverse().find(d => d.outcome)
+      const last = decisions.find(d => d.id === lastRated && d.outcome)
       if (!rating) return { text: 'Rate the last routed turn with /usage-pro rate good or /usage-pro rate bad.' }
-      if (!last || !act) return { text: 'There is no finished turn with a routing decision to rate yet. Routing is off until you set "Routing: mode" (shadow records without changing anything).' }
+      if (!last || !act) return { text: 'There is no finished turn with a routing decision in this chat to rate yet. Routing is off until you set "Routing: mode" (shadow records without changing anything).' }
       await act.keep<Decision[]>('decisions', held => asDecisions(held).map(d => (d.id === last.id ? { ...d, rating } : d)))
 
       return { text: `Rated ${rating}: the ${last.kind} turn on ${modelLabel(last.outcome?.model ?? last.to)}. Routing counts it for ${last.kind} tasks from now on.` }
@@ -4410,7 +4524,7 @@ export const register: Register = (on, options) => {
         return { text: 'The routing history and what was learned from it are deleted. Routing starts again from its rules.' }
       }
       isRouteHeld = /^hold$/i.test(words)
-      if (isRouteHeld) turnRoute = undefined
+      if (isRouteHeld) turnRoute = pendingRoute = undefined
 
       return { text: isRouteHeld ? 'Routing is held for this chat: it records nothing and changes nothing until /usage-pro routing resume.' : 'Routing picks again for this chat.' }
     }
@@ -4456,7 +4570,7 @@ export const register: Register = (on, options) => {
       return { text: parts.join('\n\n') + (chosen.unknown.length > 0 ? `\n\nNot a report, and left out: ${chosen.unknown.join(', ')}.` : '') }
     }
 
-    return { text: bullets(found.run({ args: rest.join(' '), t, hist: isEverywhere ? all : own, ownHist: own, isEverywhere, live, prefs, turns, warmDay, ratios, decisions, profile, project, bloat, calibration, handoffs, kept, docs: fleetDocs.docs, myId: fleetDocs.id, fleet: fleetDocs.fleet, gaps: learnedGaps, handoffAt })) }
+    return { text: bullets(found.run({ args: words, t, hist: isEverywhere ? all : own, ownHist: own, isEverywhere, live, prefs, turns, warmDay, ratios, decisions, profile, project, bloat, calibration, handoffs, kept, docs: fleetDocs.docs, myId: fleetDocs.id, fleet: fleetDocs.fleet, gaps: learnedGaps, handoffAt })) }
   })
 
   on('command.run', { command: 'usage-setup' }, async ($, e, next) => {

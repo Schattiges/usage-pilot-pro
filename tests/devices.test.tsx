@@ -3,6 +3,7 @@ import type { Engine } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
 import type { DeviceDoc } from '../types'
+import { hash } from '../hooks/fmt'
 import { fitPart, nextDoc } from '../hooks/sync'
 
 const NOW = Date.parse('2026-11-18T12:00:00Z')
@@ -67,7 +68,7 @@ function world(
   files: Map<string, string>,
   env: Record<string, string> = {},
   // A store the test can write to as another session would; and whether the app places panes.
-  options: { store?: Map<string, unknown>; isPlaced?: boolean; refuse?: readonly string[]; usage?: () => { tokens: number; weekly: number; resetsAt: number }; manifest?: string; missWrites?: (path: string) => boolean } = {},
+  options: { surface?: 'terminal' | 'desktop'; store?: Map<string, unknown>; isPlaced?: boolean; refuse?: readonly string[]; usage?: () => { tokens: number; weekly: number; resetsAt: number }; manifest?: string; missWrites?: (path: string) => boolean } = {},
 ) {
   const clock = mock.clock(on, { now: NOW })
   const kept = options.store
@@ -174,7 +175,7 @@ function world(
     return { value: { kind: 'file' as const, size: bytes(file).length, mtimeMs: NOW, isLink: false, version: versionOfFile(file) } }
   })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('session.surface', () => ({ value: 'desktop' as const }))
+  on('session.surface', () => ({ value: options.surface ?? ('desktop' as const) }))
   on('session.model', () => ({ value: 'claude-opus-5-5' }))
   on('session.info', () => ({ value: { transcriptPath: '', platform: 'linux' as const } }))
   on('session.usage', () => {
@@ -1213,13 +1214,13 @@ test('routing is off by default, and in shadow mode records its choice without c
   expect(sent).toEqual(['claude-opus-5-5@medium'])
   expect(toasts.some(t => t.startsWith('Routing '))).toBe(false)
   const held = store.get('decisions') as { mode: string; applied: boolean; to: string; kind: string; chars: number; outcome?: { steps: number } }[]
-  expect(held.map(d => [d.mode, d.applied, d.to, d.kind, d.chars, d.outcome?.steps])).toEqual([['shadow', false, 'claude-sonnet-5-5', 'edit', 30, 1]])
+  expect(held.map(d => [d.mode, d.applied, d.to, d.kind, d.chars, d.outcome?.steps])).toEqual([['shadow', false, 'claude-sonnet-5-6', 'edit', 30, 1]])
   // The record holds the prompt's length and kind, never its words.
   expect(JSON.stringify(held).includes('rename')).toBe(false)
   const pro = async (args: string) => said(await $.command.run({ ...COMMAND, command: 'usage-pro', args }))
   expect((await pro('routing')).includes('Routing is shadow: each prompt is classified and the choice recorded')).toBe(true)
-  expect((await pro('routing why')).includes('Suggested: **Sonnet 5.5** at medium effort, instead of Opus 5.5.')).toBe(true)
-  expect((await pro('routing history')).includes('Opus 5.5 → Sonnet 5.5 at medium (shadow, nothing changed)')).toBe(true)
+  expect((await pro('routing why')).includes('Suggested: **Sonnet 5.6** at medium effort, instead of Opus 5.5.')).toBe(true)
+  expect((await pro('routing history')).includes('Opus 5.5 → Sonnet 5.6 at medium (shadow, nothing changed)')).toBe(true)
   expect((await pro('task fix the crash in src/a.ts')).includes('debug, complexity 3 of 5')).toBe(true)
   expect((await pro('rate good')).startsWith('Rated good: the edit turn on Opus 5.5.')).toBe(true)
   expect((await pro('project model=haiku goal=keep it cheap')).includes('model haiku, effort not fixed. Goal: keep it cheap')).toBe(true)
@@ -1234,8 +1235,8 @@ test('in apply mode the pick is used within the allowlist, and your own model ch
   await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
   await clock.advance(3_500)
   await ask('rename the function foo to bar')
-  expect(sent[0]).toBe('claude-sonnet-5-5@medium')
-  expect(toasts.some(t => t.startsWith('Routing uses Sonnet 5.5 at medium for this (edit, complexity 2/5).'))).toBe(true)
+  expect(sent[0]).toBe('claude-sonnet-5-6@medium')
+  expect(toasts.some(t => t.startsWith('Routing uses Sonnet 5.6 at medium for this (edit, complexity 2/5).'))).toBe(true)
   // The hardest task asks for more than is allowed: the strongest allowed model, and the effort capped at the bound.
   await ask('migrate all handlers in src/a.ts, src/b.ts and src/c.ts to the new API and implement tests')
   expect(sent[1]).toBe('claude-opus-5-5@high')
@@ -1248,7 +1249,7 @@ test('in apply mode the pick is used within the allowlist, and your own model ch
   const pro = async (args: string) => said(await $.command.run({ ...COMMAND, command: 'usage-pro', args }))
   expect((await pro('routing resume')).startsWith('Routing picks again')).toBe(true)
   await ask('rename the function foo to bar')
-  expect(sent[4]).toBe('claude-sonnet-5-5@medium')
+  expect(sent[4]).toBe('claude-sonnet-5-6@medium')
   // The emergency stop holds routing with everything else.
   await $.command.run({ ...COMMAND, command: 'usage-stop', args: '' })
   await ask('rename the function foo to bar')
@@ -1263,11 +1264,30 @@ test('a model the account cannot use is tried once, and the request goes out as 
   await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
   await clock.advance(3_500)
   await ask('rename the function foo to bar')
-  expect(sent).toEqual(['claude-sonnet-5-5@medium', 'claude-opus-5-5@medium'])
-  expect(toasts.some(t => t.startsWith('Routing could not use Sonnet 5.5 here, so the request went to Opus 5.5.'))).toBe(true)
+  expect(sent).toEqual(['claude-sonnet-5-6@medium', 'claude-opus-5-5@medium'])
+  expect(toasts.some(t => t.startsWith('Routing could not use Sonnet 5.6 here, so the request went to Opus 5.5.'))).toBe(true)
   await ask('rename the function foo to bar')
-  // Not tried again: with Sonnet out, Haiku is too weak for an edit and Opus is the weakest that fits.
-  expect(sent.slice(2)).toEqual(['claude-opus-5-5@medium'])
+  // Not tried again: the family falls back to the version before, once.
+  expect(sent.slice(2)).toEqual(['claude-sonnet-5-5@medium', 'claude-opus-5-5@medium'])
+  await ask('rename the function foo to bar')
+  // With both out, Haiku is too weak for an edit and Opus is the weakest that fits.
+  expect(sent.slice(4)).toEqual(['claude-opus-5-5@medium'])
+  // None of these turns ran on what routing picked, so none counts as routed.
+  expect(said(await $.command.run({ ...COMMAND, command: 'usage-pro', args: 'routing savings' })).startsWith('- Routing changed the model on 0 of ')).toBe(true)
+})
+
+test('a model released after this version is named, said to be priced by guess once, and routed to from then on', ROUTED('apply'), async ($, on) => {
+  const { clock, toasts } = world(on, new Map())
+  const { sent, ask } = routedChat($, on)
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  await clock.advance(3_500)
+  const pro = async (args: string) => said(await $.command.run({ ...COMMAND, command: 'usage-pro', args }))
+  expect((await pro('routing')).includes('Allowed models: Haiku 5.5, Sonnet 5.6, Opus 5.6, Fable 5.2.')).toBe(true)
+  await ask('design the architecture for the sync service', 'claude-opus-6-1')
+  await ask('design the architecture for the sync service', 'claude-opus-6-1')
+  expect(sent).toEqual(['claude-opus-6-1@high', 'claude-opus-6-1@high'])
+  expect(toasts.filter(t => t.startsWith('No list price is known yet for Opus 6.1 (counted at Opus 5.6 prices)')).length).toBe(1)
+  expect((await pro('routing')).includes('Allowed models: Haiku 5.5, Sonnet 5.6, Opus 6.1, Fable 5.2.')).toBe(true)
 })
 
 test('with routing off no prompt is classified and nothing is stored', { options: { edition: 'pro' } }, async ($, on) => {
@@ -2171,3 +2191,285 @@ test('with log reading off here, what another device shared of a provider is sti
   expect(report.includes('Today: 2 requests · in 4.0k + 1.0k cached · out 500 + 100 reasoning')).toBe(true)
   expect(store.has('codex-v1')).toBe(false)
 })
+
+// ---------------------------------------------------------------- one process, several chats
+
+/** Turns of Opus 5.5 at `out` output tokens each. */
+function plainTurns($: Engine, on: On, out: number) {
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('turn.step', async function* (_, e) {
+    return {
+      turnId: e.turnId,
+      index: e.index,
+      answer: 'ok',
+      toolUses: [],
+      stopReason: 'end_turn' as const,
+      usage: { model: 'claude-opus-5-5', input_tokens: 0, output_tokens: out, cache_read_input_tokens: 100_000, cache_creation_input_tokens: 0 },
+    }
+  })
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+
+  return async (turnId: string, effort?: 'medium') => {
+    await $.turn.start({ text: 'hi', turnId })
+    const step = $.turn.step({ turnId, index: 0, model: 'claude-opus-5-5', messageCount: 1, ...(effort ? { effort } : {}) })
+    for await (const _ of step) void _
+    await step.result
+    await $.turn.complete({ answer: 'ok', durationMs: 5_000, isAborted: false, turnId, reason: 'answer' })
+  }
+}
+
+const published = (files: Map<string, string>, folder: string): number => {
+  const file = [...files.keys()].find(path => path.startsWith(`${folder}/usage-pilot-`))
+  if (!file) return 0
+  const doc = JSON.parse(files.get(file) ?? '{}') as DeviceDoc
+
+  return Object.values(doc.parts).reduce((n, part) => n + part.rows.reduce((m, r) => m + (r[2] ?? 0), 0), 0)
+}
+
+for (const reason of ['clear', 'resume'] as const) {
+  test(
+    `after /${reason} the process goes on without a new start: so do the timer, the scans and the sync, and the chat's own state starts anew`,
+    { options: { resourceProfile: 'efficient', sessionBudgetUsd: 1, syncFolder: '~/Drive/usage-pilot' } },
+    async ($, on) => {
+      const files = new Map([[TRANSCRIPT, `${reply('a', NOW - HOUR, 200_000)}\n`]])
+      let looks = 0
+      const { clock, toasts } = world(on, files, {}, {
+        usage: () => {
+          looks += 1
+
+          return { tokens: 200_000, weekly: 10, resetsAt: NOW + 48 * HOUR }
+        },
+      })
+      const turn = plainTurns($, on, 60_000)
+      await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+      await clock.advance(60_000)
+      await turn('t1')
+      const budgets = () => toasts.filter(t => t.startsWith('Session budget')).length
+      expect(budgets()).toBe(1)
+      expect(published(files, DRIVE)).toBe(1)
+
+      await $.session.end({ reason, sessionId: 's1', resume: { id: 's1' } })
+      const before = looks
+      await turn('t2')
+      // The new chat has a budget of its own, and its own total.
+      expect(budgets()).toBe(2)
+      files.set(TRANSCRIPT, `${files.get(TRANSCRIPT)}${reply('b', NOW, 100_000)}\n`)
+      await clock.advance(30 * 60_000)
+      expect(looks - before > 20).toBe(true)
+      expect(published(files, DRIVE)).toBe(2)
+      const ui = await $.ui.mount({ ...pane, surface: 'desktop' })
+      expect((await ui.find({ type: 'Text', text: /^Today \$6\.00/ })) !== undefined).toBe(true)
+      expect((await ui.find({ type: 'Text', text: /^Session \$1\.22/ })) !== undefined).toBe(true)
+      await ui.unmount()
+
+      // A real end stops them.
+      await $.session.end({ reason: 'prompt_input_exit', sessionId: 's2', resume: { id: 's2' } })
+      const ended = looks
+      await clock.advance(30 * 60_000)
+      expect(looks).toBe(ended)
+    },
+  )
+}
+
+test('a prompt sent from the preflight pane leaves the check of the next one standing', { options: { confirmCalls: false, preflight: 'always' } }, async ($, on) => {
+  const { clock } = world(on, new Map())
+  const sent: string[] = []
+  let calls = 0
+  on('prompt.submit', (_, e) => {
+    sent.push(e.text)
+
+    return { text: e.text }
+  })
+  on('model.complete', () => {
+    calls += 1
+
+    return {
+      value: {
+        isAnswered: true as const,
+        text: JSON.stringify({ complexity: 'simple', effort: 'low', effortReason: 'a', plan: ['r'], steps: 2, outputTokens: 300, improved: 'Better', questions: [], savings: '' }),
+        usage: { input_tokens: 500, output_tokens: 200, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+      },
+    }
+  })
+  on('session.messages', () => ({ value: [] }))
+  on('ui.close', () => ({ value: undefined }))
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  await clock.advance(3_500)
+  const type = async (text: string) => {
+    await $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
+    await clock.advance(10)
+  }
+  await type('first prompt')
+  const pf = await $.ui.mount({ ...pane, requestId: 'usage-pro-preflight', props: { ...pane.props, title: 'Preflight' }, surface: 'desktop' })
+  await pf.press({ key: 'pf-send-improved' })
+  await clock.advance(10)
+  expect([sent, calls]).toEqual([['Better'], 1])
+  await type('?? second prompt')
+  expect([sent, calls]).toEqual([['Better'], 2])
+})
+
+test('two quick presses on the handoff button make one paid call', async ($, on) => {
+  const { clock } = world(on, new Map())
+  let forks = 0
+  on('model.fork', async () => {
+    forks += 1
+
+    return { value: { isAnswered: true as const, text: '# Handoff\n\nGoal: rename.', usage: { input_tokens: 10, output_tokens: 100, cache_read_input_tokens: 5_000, cache_creation_input_tokens: 0 } } }
+  })
+  on('session.messages', () => ({ value: [] }))
+  on('session.cwd', () => ({ value: '/work/app' }))
+  on('ui.close', () => ({ value: undefined }))
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  await clock.advance(3_500)
+  await $.command.run({ ...COMMAND, command: 'handoff', args: '' })
+  await clock.advance(10)
+  const ho = await $.ui.mount({ ...pane, requestId: 'usage-pro-handoff', props: { ...pane.props, title: 'Handoff' }, surface: 'desktop' })
+  // The second press may find the button gone already: that is as good.
+  await Promise.all([ho.press({ key: 'ho-confirm' }), ho.press({ key: 'ho-confirm' }).catch(() => undefined)])
+  await clock.advance(10)
+  expect(forks).toBe(1)
+})
+
+test('sync by hand only: nothing is published when a cloud session ends', { options: { syncFolder: '~/Drive/usage-pilot', syncMode: 'manual' } }, async ($, on) => {
+  const files = new Map([[TRANSCRIPT, `${reply('a', NOW - HOUR, 200_000)}\n`]])
+  const { clock } = world(on, files, { CLAUDE_CODE_REMOTE: 'true', CLAUDE_CODE_REMOTE_SESSION_ID: 'cse_01' })
+  plainTurns($, on, 1_000)
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  await clock.advance(40 * 60_000)
+  await $.session.end({ reason: 'prompt_input_exit', sessionId: 's1', resume: { id: 's1' } })
+  expect([...files.keys()].filter(path => path.startsWith(DRIVE))).toEqual([])
+})
+
+test('Cowork publishes a turn soon after it, though it has no transcripts', { options: { syncFolder: '/mnt/drive/up', resourceProfile: 'efficient' } }, async ($, on) => {
+  const files = new Map([['/mnt/drive/up/x.txt', 'x']])
+  const { clock } = world(on, files, { CLAUDE_CODE_ENTRYPOINT: 'local-agent', HOSTNAME: 'claude', CLAUDE_CODE_WORKSPACE_HOST_PATHS: 'C:\\Users\\Ann\\Documents' })
+  on('tool.register', (_, e) => ({ value: { tool: `mcp__usage-pro__${e.name}` } }))
+  const turn = plainTurns($, on, 1_000)
+  await $.session.start({ cwd: '/sessions/abc', surface: 'desktop', isInteractive: true })
+  await clock.advance(3_600)
+  await turn('t1')
+  await clock.advance(60_000)
+  expect(published(files, '/mnt/drive/up')).toBe(1)
+  await turn('t2')
+  await clock.advance(2 * 60_000)
+  expect(published(files, '/mnt/drive/up')).toBe(2)
+})
+
+test('a limit warning comes earlier by the reserve, and one reading makes one', { options: { reservePercent: 30 } }, async ($, on) => {
+  const { clock, toasts } = world(on, new Map())
+  on('session.measure', (_, e) => ({ changed: e.changed }))
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  await clock.advance(3_500)
+  toasts.length = 0
+  const measure = (percentUsed: number) =>
+    $.session.measure({ context: { window: 1_000_000, tokens: 1_000, percent: 0 }, rateLimits: [{ kind: 'five_hour', percentUsed, resetsAt: new Date(NOW + 2 * HOUR).toISOString() }], changed: ['rateLimits'] })
+  await measure(40)
+  expect(toasts).toEqual([])
+  await measure(70)
+  expect(toasts.length).toBe(1)
+  expect(toasts[0]?.startsWith('5-hour limit at 70% (you keep 30% in reserve), resets in ')).toBe(true)
+  expect(toasts[0]?.endsWith('Lower the effort or save big tasks for later.')).toBe(true)
+  await measure(92)
+  expect(toasts.length).toBe(1)
+})
+
+for (const showBand of [true, false]) {
+  test(`the terminal's status line ${showBand ? 'shows with the bar' : 'is off with the bar'}`, { options: { showBand } }, async ($, on) => {
+    const { clock } = world(on, new Map(), {}, { surface: 'terminal' })
+    const shown: unknown[] = []
+    on('ui.status', (_, e) => {
+      shown.push(e.text)
+
+      return { value: undefined }
+    })
+    await $.session.start({ cwd: '/work/app', surface: 'terminal', isInteractive: true })
+    await clock.advance(61_000)
+    expect(shown.length > 0).toBe(showBand)
+  })
+}
+
+test('what routing picked for a prompt goes to that prompt and to no other', ROUTED('apply', { preflight: 'always' }), async ($, on) => {
+  const { clock } = world(on, new Map())
+  const { sent, ask } = routedChat($, on)
+  on('ui.close', () => ({ value: undefined }))
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  await clock.advance(3_500)
+  // Routed to Sonnet, then held in the preflight pane.
+  await $.prompt.submit({ text: 'rename the function foo to bar', wait: false, origin: { kind: 'composer' } })
+  await clock.advance(10)
+  await ask('!!design the architecture for the whole sync service and migrate all of it')
+  expect(sent).toEqual(['claude-opus-5-5@medium'])
+})
+
+test('a rating is for a turn of this chat', ROUTED('shadow'), async ($, on) => {
+  const other = { id: 'other', at: NOW - HOUR, kind: 'edit', complexity: 1, confidence: 1, chars: 9, from: 'claude-opus-5-5', to: 'claude-opus-5-5', effort: 'medium', mode: 'shadow', applied: false, reasons: [], outcome: { usd: 1, steps: 1, ms: 1, model: 'claude-opus-5-5', input: 1, output: 1, read: 0, write: 0 } }
+  const store = new Map<string, unknown>([['decisions', [other]]])
+  const { clock } = world(on, new Map(), {}, { store })
+  const { ask } = routedChat($, on)
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  await clock.advance(3_500)
+  const rate = async () => said(await $.command.run({ ...COMMAND, command: 'usage-pro', args: 'rate bad' }))
+  expect((await rate()).startsWith('There is no finished turn with a routing decision in this chat')).toBe(true)
+  await ask('rename the function foo to bar')
+  expect((await rate()).startsWith('Rated bad: ')).toBe(true)
+  expect((store.get('decisions') as { id: string; rating?: string }[]).map(d => [d.id === 'other', d.rating])).toEqual([[true, undefined], [false, 'bad']])
+})
+
+test('reports read their words as they were meant, and know this chat', { options: { edition: 'pro' } }, async ($, on) => {
+  const files = new Map([[TRANSCRIPT, `${reply('a', NOW - HOUR, 200_000)}\n${reply('b', NOW - 9 * 24 * HOUR, 50_000)}\n`]])
+  const { clock } = world(on, files)
+  const turn = plainTurns($, on, 1_000)
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  await clock.advance(3_500)
+  const pro = async (args: string) => said(await $.command.run({ ...COMMAND, command: 'usage-pro', args }))
+  expect((await pro('whatif Today')).includes('Today cost $4.00')).toBe(true)
+  expect((await pro('whatif yesterday')).includes('Usage: /usage-pro whatif')).toBe(true)
+  expect(await pro('parallel 4 50k')).toBe(await pro('parallel 4 50'))
+  expect((await pro('parallel four')).includes('Usage: /usage-pro parallel')).toBe(true)
+  expect((await pro('projects')).includes('/usage-pro map')).toBe(false)
+  expect((await pro('prompt - rename the function foo\n- write the tests for it\n- update the changelog')).includes('This prompt holds 3 tasks.')).toBe(true)
+  await pro('template save tasks - one\n- two')
+  expect((await pro('warm')).includes('Keep-warm is off')).toBe(true)
+  await pro('chat keepwarm on')
+  expect((await pro('warm')).includes('(set for this chat)')).toBe(true)
+  for (const id of ['t1', 't2', 't3']) await turn(id, 'medium')
+  expect((await pro('efforts')).includes('medium: 3 turns')).toBe(true)
+})
+
+test("a rule of one's own holds on the figures its report shows: all devices", { options: { edition: 'pro', syncFolder: '~/Drive/usage-pilot', ownRules: 'when today_usd >= 6 say SLOWDOWN' } }, async ($, on) => {
+  const files = new Map([
+    [TRANSCRIPT, `${reply('a', NOW - HOUR, 250_000)}\n`],
+    [`${DRIVE}/usage-pilot-laptop.json`, JSON.stringify(LAPTOP)],
+  ])
+  const { clock, toasts } = world(on, files)
+  const turn = plainTurns($, on, 10)
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  await clock.advance(4_000)
+  await turn('t1')
+  expect(toasts.some(t => t.includes('SLOWDOWN'))).toBe(true)
+})
+
+for (const hasOwnMark of [false, true]) {
+  test(`undoing an import gives back this plugin's own count, ${hasOwnMark ? 'its own archive included' : 'the part the old store held too'}`, async ($, on) => {
+    const first = `${reply('a', NOW - 3 * HOUR, 200_000)}\n`
+    const archive = agg('/work/app', [[H - 3, 0, 1, 0, 200_000, 0, 0, 0, 4_000_000]])
+    const mark = { [hash(TRANSCRIPT)]: first.length }
+    const old = { 'scan-v1': { v: 2, files: { '@archive:/work/app': archive, '@archive:/work/x': agg('/work/x', [[H - 900, 0, 1, 0, 50_000, 0, 0, 0, 1_000_000]]) }, gone: mark } }
+    const files = new Map([
+      [TRANSCRIPT, hasOwnMark ? first : `${first}${reply('b', NOW - HOUR, 50_000)}\n`],
+      [OLD_STORE, JSON.stringify(old)],
+    ])
+    const store = new Map<string, unknown>(hasOwnMark ? [['scan-v1', { v: 2, files: { '@archive:/work/app': archive }, gone: mark }]] : [])
+    const { clock } = world(on, files, {}, { store })
+    const own = () => Object.values((store.get('scan-v1') as { files: Record<string, { rows: number[][] }> }).files).reduce((n, a) => n + a.rows.reduce((m, r) => m + (r[8] ?? 0), 0), 0) / 1e6
+    await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+    await clock.advance(3_500)
+    const before = own()
+    expect(before).toBe(hasOwnMark ? 4 : 5)
+    await $.command.run({ ...COMMAND, command: 'usage-import', args: '' })
+    expect(said(await $.command.run({ ...COMMAND, command: 'usage-import', args: 'apply' })).startsWith('Imported')).toBe(true)
+    expect(said(await $.command.run({ ...COMMAND, command: 'usage-import', args: 'undo' })).startsWith('Took the imported usage back out')).toBe(true)
+    expect(own()).toBe(before)
+  })
+}

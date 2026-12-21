@@ -2,7 +2,7 @@
 
 import type { Bloat, BloatItem, Devices, History, LimitSample, Live } from '../types'
 import { change, coldDur, dur, pct, shortDur, tok, usd, weekdayName, windowName } from './fmt'
-import { contextCost, ratesFor } from './pricing'
+import { contextCost, CURRENT, modelLabel, ratesFor } from './pricing'
 
 export const PREFLIGHT_SYSTEM = `You review a prompt a person is about to send to Claude Code, an agentic coding assistant that reads and edits files, runs shell commands, searches code and the web, and can start subagents.
 Reply with ONLY one JSON object, no prose and no code fence, with exactly these fields:
@@ -100,6 +100,7 @@ Use these sections:
 ## Decisions and constraints: choices made and why, the user's preferences, things NOT to do
 ## Files and places: paths that matter, one line each
 ## Commands: how to build, run and test, where known
+## Open questions: what is undecided or unknown, or "none"
 ## Next steps: numbered, most important first
 ## Gotchas: errors hit and how they were solved
 Write only the document.`
@@ -223,9 +224,9 @@ export function tips(live: Live, hist: History | null, now: number, devices: Dev
     const top = hist.models[0]
     const all = hist.models.reduce((s, m) => s + m.usd, 0)
     if (top && all > 5 && top.usd / all > 0.85 && /Opus|Fable/.test(top.label)) {
-      const cheaper = ratesFor('claude-sonnet-5-5').rates.output / ratesFor(top.label.toLowerCase().replace(/[ .]/g, '-')).rates.output
+      const cheaper = ratesFor(CURRENT.sonnet).rates.output / ratesFor(top.label.toLowerCase().replace(/[ .]/g, '-')).rates.output
       out.push(
-        `**${Math.round((top.usd / all) * 100)}% of your 30-day spend is on ${top.label}.** Sonnet 5.5 costs about ${Math.round(cheaper * 100)}% as much per token for routine work. ` +
+        `**${Math.round((top.usd / all) * 100)}% of your 30-day spend is on ${top.label}.** ${modelLabel(CURRENT.sonnet)} costs about ${Math.round(cheaper * 100)}% as much per token for routine work. ` +
           `Switch at the start of a chat: switching mid-chat restarts the cache.`,
       )
     }

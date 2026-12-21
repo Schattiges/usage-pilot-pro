@@ -669,7 +669,8 @@ test('the optional parts of a device file are kept only in their own shape, and 
     projects: { 'Shop b': { usd: 3, req: 2 } },
     settings: { at: 5, values: { keepWarm: true, dailyBudgetUsd: 20 } },
     learning: { gaps: [60_000] },
-    err: 'GitHub answered 500 at homeme',
+    // The path itself stays on the computer it names.
+    err: 'GitHub answered 500 at',
   })
   const drive = versionedDisk()
   const rows = usage(1, 4, 3)

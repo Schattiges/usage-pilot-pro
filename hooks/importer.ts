@@ -41,6 +41,8 @@ export type LegacyLayer = {
   ledger: Rows
   /** Hashed paths of transcripts this import marked as partly counted, taken back by an undo. */
   marks: string[]
+  /** Where this plugin had such a mark of its own before the import: what an undo puts back. */
+  was?: Record<string, number>
   req: number
   micros: number
 }
@@ -250,7 +252,7 @@ export function planImport(stored: unknown, own: Own, source: StoreFile, now: nu
     .slice(0, 20)
 
   // ---- usage: the archives, and the chats whose transcripts are gone
-  const cache = asCache(stored['scan-v1'])
+  const cache = asCache(stored['scan-v1'], true)
   const hashed = new Map<string, string>()
   for (const path of own.onDisk) hashed.set(hash(path), path)
   const archives: Record<string, LegacyArchive> = {}
@@ -397,6 +399,7 @@ export function planImport(stored: unknown, own: Own, source: StoreFile, now: nu
       archives,
       ledger: ledgerRest,
       marks: Object.keys(gone),
+      was: Object.fromEntries(Object.keys(gone).flatMap(key => (own.cache.gone?.[key] === undefined ? [] : [[key, own.cache.gone[key]]]))),
       req: total.req + ledgerSums.req,
       micros: total.micros + ledgerSums.micros,
     },
@@ -516,6 +519,7 @@ export function asLayer(stored: unknown): LegacyLayer | undefined {
     archives,
     ledger: cleanRows(stored.ledger) ?? { models: [], rows: [] },
     marks: Array.isArray(stored.marks) ? stored.marks.filter((m): m is string => typeof m === 'string').slice(0, 5_000) : [],
+    was: isObject(stored.was) ? Object.fromEntries(Object.entries(stored.was).filter((x): x is [string, number] => (finite(x[1]) ?? -1) >= 0)) : {},
     req: finite(stored.req) ?? 0,
     micros: finite(stored.micros) ?? 0,
   }

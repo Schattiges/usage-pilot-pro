@@ -5,7 +5,7 @@
 
 import type { Bucket, History, LimitWindow } from '../types'
 import { clock, dayKey, dur, pct, usd, windowMs, windowName } from './fmt'
-import { priceOf } from './pricing'
+import { CURRENT, FAMILIES, modelLabel, priceOf } from './pricing'
 
 const DAY = 86_400_000
 
@@ -100,12 +100,8 @@ export function monthBudget(hist: History | null, budget: number, isRollover: bo
 
 // ------------------------------------------------------------ what if
 
-const SCENARIOS: readonly (readonly [string, string])[] = [
-  ['Fable 5.2', 'claude-fable-5-2'],
-  ['Opus 5.5', 'claude-opus-5-5'],
-  ['Sonnet 5.5', 'claude-sonnet-5-5'],
-  ['Haiku 5.5', 'claude-haiku-5-5'],
-]
+// The current models with a known price, dearest first: a scenario is never worked out at a guessed one.
+const SCENARIOS: readonly string[] = FAMILIES.map(f => CURRENT[f]).reverse()
 
 /** The same tokens at another model's rates. A scenario worked out now, apart from the stored cost. */
 export function reprice(b: Bucket, model: string): number {
@@ -120,12 +116,14 @@ export function whatIfLines(b: Bucket, label: string): string[] {
     return diff === 0 ? 'the same' : `${diff > 0 ? '+' : '−'}${Math.abs(diff)}%`
   }
   const lines = [`${label[0]?.toUpperCase()}${label.slice(1)} cost ${usd(b.usd)} as counted. The same tokens:`]
-  for (const [name, model] of SCENARIOS) {
+  for (const model of SCENARIOS) {
     const at = reprice(b, model)
-    lines.push(`all at ${name} rates: ${usd(at)} (${change(at)})`)
+    lines.push(`all at ${modelLabel(model)} rates: ${usd(at)} (${change(at)})`)
   }
-  const uncached = b.usd + b.saved
-  lines.push(`without the prompt cache: about ${usd(uncached)} (${change(uncached)}); the cache saved ${usd(b.saved)}.`)
+  // Without a cache its reads would be fresh input, and its writes too: those cost more than input.
+  const uncached = b.usd + b.saved - (b.premium ?? 0)
+  const net = uncached - b.usd
+  lines.push(`without the prompt cache: about ${usd(uncached)} (${change(uncached)}); the cache ${net >= 0 ? `saved ${usd(net)}` : `cost ${usd(-net)} more than it saved`}${b.premium ? ', its writes counted' : ''}.`)
   lines.push('Scenarios at today\'s list prices, without long-prompt tiers. A cheaper model may need more tokens for the same work.')
 
   return lines

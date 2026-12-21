@@ -120,6 +120,8 @@ export type Bucket = {
   usd: number
   /** What reading from the cache saved over the full input price, in USD. */
   saved: number
+  /** What writing to the cache cost over the full input price, in USD; absent where nothing was written. */
+  premium?: number
 }
 
 export type HistoryRow = Bucket & { key: string; label: string; last?: number }
