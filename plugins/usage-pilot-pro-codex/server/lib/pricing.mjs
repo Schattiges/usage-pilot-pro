@@ -1,5 +1,5 @@
 // Made by scripts/make-plugins.mjs from hooks/pricing.ts: change it there.
-// API list prices in USD per million tokens (Anthropic first-party, Nov 2026).
+// API list prices in USD per million tokens (Anthropic first-party, Dec 2026).
 // Subscription plans are billed flat: these figures are what the same tokens
 // would cost on the API, the yardstick this mod calls "theoretical cost".
 
@@ -30,35 +30,99 @@ const rate = (input        , output        , read        )        => ({
   read,
 })
 
-// First match wins, so a more specific id comes before its family.
+// First match wins. A row holds the versions it names and no other: `opus-5` is not Opus 5.6, nor a
+// version still to come (NO_MINOR). Those fall to the current model of their family, marked as a guess.
+const NO_MINOR = '(?!-\\d{1,2}(?!\\d))'
 const TABLE                                                = [
   // Not a date: claude-fable-5-20260115 would be Fable 5.
   [/fable-5-2(?!\d)|mythos-5-2(?!\d)/, rate(8, 40, 0.2), 'Fable 5.2'],
   [/fable-5-1(?!\d)|mythos-5-1(?!\d)/, rate(10, 50, 0.25), 'Fable 5.1'],
-  [/fable-5|mythos-5/, rate(10, 50, 1), 'Fable 5'],
-  [/opus-5-5/, rate(4, 20, 0.2), 'Opus 5.5'],
-  [/opus-4-[5-9]/, rate(5, 25, 0.5), 'Opus 4.5 to 4.8'],
-  [/opus-5/, rate(5, 25, 0.5), 'Opus 5'],
+  [new RegExp(`(?:fable|mythos)-5(?!\\d)${NO_MINOR}`), rate(10, 50, 1), 'Fable 5'],
+  [/opus-5-6(?!\d)/, rate(4, 20, 0.2), 'Opus 5.6'],
+  [/opus-5-5(?!\d)/, rate(4, 20, 0.2), 'Opus 5.5'],
+  [/opus-4-[5-9](?!\d)/, rate(5, 25, 0.5), 'Opus 4.5 to 4.8'],
+  [new RegExp(`opus-5(?!\\d)${NO_MINOR}`), rate(5, 25, 0.5), 'Opus 5'],
   [/opus-4|opus-3|3-opus/, rate(15, 75, 1.5), 'Opus 4'],
-  [/sonnet-5-5/, rate(2, 10, 0.1), 'Sonnet 5.5'],
-  [/sonnet-5/, rate(2, 10, 0.2), 'Sonnet 5'],
+  [/sonnet-5-6(?!\d)/, rate(2, 10, 0.1), 'Sonnet 5.6'],
+  [/sonnet-5-5(?!\d)/, rate(2, 10, 0.1), 'Sonnet 5.5'],
+  [new RegExp(`sonnet-5(?!\\d)${NO_MINOR}`), rate(2, 10, 0.2), 'Sonnet 5'],
   [/sonnet-4|sonnet-3|3-[57]-sonnet/, rate(3, 15, 0.3), 'Sonnet 4'],
-  [/haiku-5-5/, rate(0.1, 0.5, 0.01), 'Haiku 5.5'],
-  [/haiku-4-5/, rate(1, 5, 0.1), 'Haiku 4.5'],
-  // A Haiku this table does not know falls to the family row below, marked as a guess.
+  [/haiku-5-5(?!\d)/, rate(0.1, 0.5, 0.01), 'Haiku 5.5'],
+  [/haiku-4-5(?!\d)/, rate(1, 5, 0.1), 'Haiku 4.5'],
   [/haiku-3-5|3-5-haiku/, rate(0.8, 4, 0.08), 'Haiku 3.5'],
   [/3-haiku|haiku-3/, { ...rate(0.25, 1.25, 0.03), write5m: 0.3, write1h: 0.5 }, 'Haiku 3'],
 ]
 
-// An alias or an unknown id falls back to the current model of its family.
-const FAMILY                                                = [
-  [/fable|mythos/, rate(8, 40, 0.2), 'Fable'],
-  [/opus/, rate(4, 20, 0.2), 'Opus'],
-  [/sonnet/, rate(2, 10, 0.1), 'Sonnet'],
-  [/haiku/, rate(0.1, 0.5, 0.01), 'Haiku'],
-]
+                                                          
 
-const FALLBACK = rate(4, 20, 0.2)
+/** The newest model of each family the table prices, weakest first. A release adds a row above and its id here. */
+export const CURRENT                                   = {
+  haiku: 'claude-haiku-5-5',
+  sonnet: 'claude-sonnet-5-6',
+  opus: 'claude-opus-5-6',
+  fable: 'claude-fable-5-2',
+}
+export const FAMILIES = Object.keys(CURRENT)                     
+
+export function familyOf(model        )                     {
+  const id = model.toLowerCase()
+
+  return FAMILIES.find(f => id.includes(f)) ?? (id.includes('mythos') ? 'fable' : undefined)
+}
+
+const rowOf = (id        ) => TABLE.find(([re]) => re.test(id))
+const currentRates = (family        )        => rowOf(CURRENT[family])?.[1] ?? rate(4, 20, 0.2)
+
+/** The name an id spells out, for a model the table does not know: claude-opus-6-1-20270301 is "Opus 6.1". */
+function spelledOut(id        )                     {
+  const m = /claude-([a-z]+)-(\d{1,2})(?!\d)(?:-(\d{1,2})(?!\d))?/.exec(id)
+  const name = m?.[1]
+
+  return m && name ? `${name[0]?.toUpperCase()}${name.slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ''}` : undefined
+}
+
+// ------------------------------------------------------------ models newer than the table
+
+const OWN_ID = /^claude-(haiku|sonnet|opus|fable)-(\d{1,2})(?:-(\d{1,2}))?(?:-\d{8})?$/
+let newest                         = { ...CURRENT }
+
+const versionOf = (id        )         => {
+  const m = OWN_ID.exec(id)
+
+  return m ? Number(m[2]) * 100 + Number(m[3] ?? 0) : -1
+}
+
+/** The id of one exact model (claude-opus-5-6), as opposed to a family's name or a fragment. */
+export const isModelId = (word        )          => OWN_ID.test(word)
+
+/** Takes note of a model this computer has used: a newer one than the table knows stands for its family from now on. */
+export function noteModel(model        )       {
+  const id = model.toLowerCase().replace(/\[[^\]]*\]$/, '')
+  const family = OWN_ID.exec(id)?.[1]                      
+  if (family && versionOf(id) > versionOf(newest[family])) newest = { ...newest, [family]: id }
+}
+
+/** Back to the table's own models. */
+export function forgetModels()       {
+  newest = { ...CURRENT }
+}
+
+export const newestOf = (family        )         => newest[family]
+
+/** Says of Claude models that the table has no price for them and what they are priced as; undefined where every price is known. */
+export function guessNote(models                  )                     {
+  const as = new Map                ()
+  for (const model of models) {
+    const id = model.toLowerCase()
+    if (!spelledOut(id) || !ratesFor(id).isGuess) continue
+    as.set(modelLabel(id), modelLabel(CURRENT[familyOf(id) ?? 'opus']))
+  }
+  if (as.size === 0) return undefined
+
+  return `No list price is known yet for ${[...as].map(([label, like]) => `${label} (counted at ${like} prices)`).join(', ')}, so that cost is a guess. Update the plugin, or set the price in "Custom prices".`
+}
+
+// ------------------------------------------------------------ prices of one's own
 
 /** A price the person set: for models whose id holds `match`, from a day on. */
                                                                     
@@ -106,23 +170,42 @@ export function ratesFor(model        , at         = Date.now())                
   for (const r of revisions) {
     if (r.from <= at && id.includes(r.match) && (!own || r.match.length > own.match.length)) own = r
   }
-  if (own) return { rates: own.rates, label: tableLabel(id) ?? model, isGuess: false, isCustom: true }
-  for (const [re, rates, label] of TABLE) {
-    if (re.test(id)) return { rates, label, isGuess: false }
-  }
-  for (const [re, rates, label] of FAMILY) {
-    if (re.test(id)) return { rates, label, isGuess: true }
-  }
-  return { rates: FALLBACK, label: model || 'unknown', isGuess: true }
-}
+  if (own) return { rates: own.rates, label: rowOf(id)?.[2] ?? spelledOut(id) ?? model, isGuess: false, isCustom: true }
+  const known = rowOf(id)
+  if (known) return { rates: known[1], label: known[2], isGuess: false }
 
-function tableLabel(id        )                     {
-  return TABLE.find(([re]) => re.test(id))?.[2]
+  // An alias or a model the table does not know is priced as the current one of its family.
+  return { rates: currentRates(familyOf(id) ?? 'opus'), label: spelledOut(id) ?? (model || 'unknown'), isGuess: true }
 }
 
 export function modelLabel(model        )         {
-  const { label, isGuess } = ratesFor(model)
-  return isGuess ? model : label
+  return model ? ratesFor(model).label : model
+}
+
+/**
+ * Models that versions up to 2.0.0-alpha.4 took for an older one, with the rates they were counted at.
+ * What a row cost is stored with it, so the rows counted then are set right when they are read.
+ */
+const MISPRICED                                        = [
+  [/opus-5-6(?!\d)/, rate(5, 25, 0.5)],
+  [/sonnet-5-6(?!\d)/, rate(2, 10, 0.2)],
+]
+
+export const wasMispriced = (model        )          => MISPRICED.some(([re]) => re.test(model.toLowerCase()))
+
+/**
+ * The cost, in millionths, that a stored row [time, model, req, in, out, read, write5m, write1h, cost]
+ * should hold. Only a cost that is exactly what the wrong rates gave (but for rounding) is changed:
+ * one with a price of the person's own, or set right before, stays.
+ */
+export function rightCost(model        , r                   , at        )         {
+  const held = r[8] ?? 0
+  const wrong = MISPRICED.find(([re]) => re.test(model.toLowerCase()))?.[1]
+  const now = ratesFor(model, at)
+  if (!wrong || now.isCustom) return held
+  const sum = (x       ) => (r[3] ?? 0) * x.input + (r[4] ?? 0) * x.output + (r[5] ?? 0) * x.read + (r[6] ?? 0) * x.write5m + (r[7] ?? 0) * x.write1h
+
+  return Math.abs(held - sum(wrong)) <= 1 + (r[2] ?? 0) ? Math.round(sum(now.rates)) : held
 }
 
 /** A live request's usage with its cache writes split by lifetime, where the API named them. */
@@ -144,8 +227,9 @@ export function withWrites                     (
  * tier and fast mode. Asked by the size of the whole prompt, as the API bills it.
  */
 export function modifier(model        , promptTokens        , speed         )         {
-  // Claude Haiku 5.5 costs 5x for prompts over 100K tokens.
-  const tier = /haiku-5-5/.test(model.toLowerCase()) && promptTokens > 100_000 ? 5 : 1
+  // Claude Haiku 5.5 costs 5x for prompts over 100K tokens, and a Haiku the table does not know is priced as it is.
+  const id = model.toLowerCase()
+  const tier = promptTokens > 100_000 && id.includes('haiku') && (rowOf(id)?.[2] ?? 'Haiku 5.5') === 'Haiku 5.5' ? 5 : 1
 
   return tier * (speed === 'fast' ? 2 : 1)
 }

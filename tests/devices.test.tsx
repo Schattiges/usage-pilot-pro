@@ -1213,13 +1213,13 @@ test('routing is off by default, and in shadow mode records its choice without c
   expect(sent).toEqual(['claude-opus-5-5@medium'])
   expect(toasts.some(t => t.startsWith('Routing '))).toBe(false)
   const held = store.get('decisions') as { mode: string; applied: boolean; to: string; kind: string; chars: number; outcome?: { steps: number } }[]
-  expect(held.map(d => [d.mode, d.applied, d.to, d.kind, d.chars, d.outcome?.steps])).toEqual([['shadow', false, 'claude-sonnet-5-5', 'edit', 30, 1]])
+  expect(held.map(d => [d.mode, d.applied, d.to, d.kind, d.chars, d.outcome?.steps])).toEqual([['shadow', false, 'claude-sonnet-5-6', 'edit', 30, 1]])
   // The record holds the prompt's length and kind, never its words.
   expect(JSON.stringify(held).includes('rename')).toBe(false)
   const pro = async (args: string) => said(await $.command.run({ ...COMMAND, command: 'usage-pro', args }))
   expect((await pro('routing')).includes('Routing is shadow: each prompt is classified and the choice recorded')).toBe(true)
-  expect((await pro('routing why')).includes('Suggested: **Sonnet 5.5** at medium effort, instead of Opus 5.5.')).toBe(true)
-  expect((await pro('routing history')).includes('Opus 5.5 → Sonnet 5.5 at medium (shadow, nothing changed)')).toBe(true)
+  expect((await pro('routing why')).includes('Suggested: **Sonnet 5.6** at medium effort, instead of Opus 5.5.')).toBe(true)
+  expect((await pro('routing history')).includes('Opus 5.5 → Sonnet 5.6 at medium (shadow, nothing changed)')).toBe(true)
   expect((await pro('task fix the crash in src/a.ts')).includes('debug, complexity 3 of 5')).toBe(true)
   expect((await pro('rate good')).startsWith('Rated good: the edit turn on Opus 5.5.')).toBe(true)
   expect((await pro('project model=haiku goal=keep it cheap')).includes('model haiku, effort not fixed. Goal: keep it cheap')).toBe(true)
@@ -1234,8 +1234,8 @@ test('in apply mode the pick is used within the allowlist, and your own model ch
   await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
   await clock.advance(3_500)
   await ask('rename the function foo to bar')
-  expect(sent[0]).toBe('claude-sonnet-5-5@medium')
-  expect(toasts.some(t => t.startsWith('Routing uses Sonnet 5.5 at medium for this (edit, complexity 2/5).'))).toBe(true)
+  expect(sent[0]).toBe('claude-sonnet-5-6@medium')
+  expect(toasts.some(t => t.startsWith('Routing uses Sonnet 5.6 at medium for this (edit, complexity 2/5).'))).toBe(true)
   // The hardest task asks for more than is allowed: the strongest allowed model, and the effort capped at the bound.
   await ask('migrate all handlers in src/a.ts, src/b.ts and src/c.ts to the new API and implement tests')
   expect(sent[1]).toBe('claude-opus-5-5@high')
@@ -1248,7 +1248,7 @@ test('in apply mode the pick is used within the allowlist, and your own model ch
   const pro = async (args: string) => said(await $.command.run({ ...COMMAND, command: 'usage-pro', args }))
   expect((await pro('routing resume')).startsWith('Routing picks again')).toBe(true)
   await ask('rename the function foo to bar')
-  expect(sent[4]).toBe('claude-sonnet-5-5@medium')
+  expect(sent[4]).toBe('claude-sonnet-5-6@medium')
   // The emergency stop holds routing with everything else.
   await $.command.run({ ...COMMAND, command: 'usage-stop', args: '' })
   await ask('rename the function foo to bar')
@@ -1263,11 +1263,25 @@ test('a model the account cannot use is tried once, and the request goes out as 
   await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
   await clock.advance(3_500)
   await ask('rename the function foo to bar')
-  expect(sent).toEqual(['claude-sonnet-5-5@medium', 'claude-opus-5-5@medium'])
-  expect(toasts.some(t => t.startsWith('Routing could not use Sonnet 5.5 here, so the request went to Opus 5.5.'))).toBe(true)
+  expect(sent).toEqual(['claude-sonnet-5-6@medium', 'claude-opus-5-5@medium'])
+  expect(toasts.some(t => t.startsWith('Routing could not use Sonnet 5.6 here, so the request went to Opus 5.5.'))).toBe(true)
   await ask('rename the function foo to bar')
   // Not tried again: with Sonnet out, Haiku is too weak for an edit and Opus is the weakest that fits.
   expect(sent.slice(2)).toEqual(['claude-opus-5-5@medium'])
+})
+
+test('a model released after this version is named, said to be priced by guess once, and routed to from then on', ROUTED('apply'), async ($, on) => {
+  const { clock, toasts } = world(on, new Map())
+  const { sent, ask } = routedChat($, on)
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  await clock.advance(3_500)
+  const pro = async (args: string) => said(await $.command.run({ ...COMMAND, command: 'usage-pro', args }))
+  expect((await pro('routing')).includes('Allowed models: Haiku 5.5, Sonnet 5.6, Opus 5.6, Fable 5.2.')).toBe(true)
+  await ask('design the architecture for the sync service', 'claude-opus-6-1')
+  await ask('design the architecture for the sync service', 'claude-opus-6-1')
+  expect(sent).toEqual(['claude-opus-6-1@high', 'claude-opus-6-1@high'])
+  expect(toasts.filter(t => t.startsWith('No list price is known yet for Opus 6.1 (counted at Opus 5.6 prices)')).length).toBe(1)
+  expect((await pro('routing')).includes('Allowed models: Haiku 5.5, Sonnet 5.6, Opus 6.1, Fable 5.2.')).toBe(true)
 })
 
 test('with routing off no prompt is classified and nothing is stored', { options: { edition: 'pro' } }, async ($, on) => {

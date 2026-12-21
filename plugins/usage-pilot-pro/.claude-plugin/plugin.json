@@ -177,7 +177,7 @@
     "customPrices": {
       "type": "string",
       "title": "Custom API prices",
-      "description": "Your own prices in USD per million tokens, where the built-in table is wrong for you: model=input/output/cache-read, optionally /write-5m/write-1h and @YYYY-MM-DD for the day it applies from, separated by semicolons. Example: opus-5-5=4/20/0.2@2026-11-01. Usage already counted keeps the price of its day.",
+      "description": "Your own prices in USD per million tokens, where the built-in table is wrong for you: model=input/output/cache-read, optionally /write-5m/write-1h and @YYYY-MM-DD for the day it applies from, separated by semicolons. Example: opus-5-6=4/20/0.2@2026-12-01. Usage already counted keeps the price of its day.",
       "default": ""
     },
     "reservePercent": {
@@ -371,7 +371,7 @@
     "routeModels": {
       "type": "string",
       "title": "Routing: allowed models",
-      "description": "The models routing may name, as a list of haiku, sonnet, opus, fable. In apply mode nothing outside this list is ever used.",
+      "description": "The models routing may name, as a list of haiku, sonnet, opus, fable. Each word means the newest model of that family, a later release included once you have used it; a whole id such as claude-opus-5-5 holds to that version. In apply mode nothing outside this list is ever used.",
       "default": "haiku, sonnet, opus, fable"
     },
     "effortMin": {
@@ -409,7 +409,7 @@
     "subagentModel": {
       "type": "string",
       "title": "Routing: model for subagents",
-      "description": "In apply mode, subagents run on this model (haiku, sonnet, opus or fable). Empty leaves them as they are.",
+      "description": "In apply mode, subagents run on this model (haiku, sonnet, opus or fable, or a whole id such as claude-sonnet-5-5). Empty leaves them as they are.",
       "default": ""
     },
     "routeLearning": {

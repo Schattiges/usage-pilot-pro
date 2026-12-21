@@ -20,6 +20,12 @@ Run commands from the successor root. The mod has no separate bundling step. Cla
 - For an isolated repeat, use the official pinned npm distribution in an external temporary workspace, or point a shell at a compatible standalone `claude.exe`. Run the commands above from the successor root. The existing installed CLI was left at its original version.
 - The production host's generated type declarations are ignored by Git. The checked-in `tsconfig.json` extends the generated config. Use the project's native checks when those declarations are missing. The full TypeScript type check and actual UI launch are separate verification steps.
 
+### When a new Claude model is released
+
+1. Take its prices from the [pricing page](https://platform.claude.com/docs/en/about-claude/pricing). In `hooks/pricing.ts` add its row to `TABLE` and its id to `CURRENT`. A long-prompt price goes into `modifier`. Routing, what-if, `switch`, preflight and the advice lines follow `CURRENT`.
+2. Until then it was counted at the prices of its family's previous model. If its own differ, add those rates to `MISPRICED`, so usage stored at the guess is set right.
+3. Extend `tests/models.test.ts`, then run `node scripts/make-plugins.mjs` for the published plugins.
+
 ### What to remember while testing
 
 - The Windows host resolves fake file paths to drive-letter paths even when fixture values look like POSIX paths. `world()` in `tests/devices.test.tsx` maps those calls back to an in-memory disk and pins home and config paths. Keep mocked sync timestamps independent of the host time zone.

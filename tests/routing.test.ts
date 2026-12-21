@@ -69,25 +69,25 @@ test('a prompt is classified by rules, in English and German, with what the verd
 test('the weakest allowed model that fits is picked, and a warm cache can make staying cheaper (04.01, 04.03, 04.16, 04.17)', async () => {
   // A small edit on Opus with a small context: Sonnet is enough.
   const down = recommend(input())
-  expect([down.model, down.isChange, down.effort]).toEqual(['claude-sonnet-5-5', true, 'medium'])
+  expect([down.model, down.isChange, down.effort]).toEqual(['claude-sonnet-5-6', true, 'medium'])
   // The same edit with 600k tokens warm on Opus: writing them anew on Sonnet does not pay back within three turns.
   const stay = recommend(input({ contextTokens: 600_000, usual: { steps: 2, output: 500 } }))
   expect([stay.model, stay.isChange]).toEqual(['claude-opus-5-5', false])
-  expect(stay.reasons.some(r => r.startsWith('switching to Sonnet 5.5 would write the warm context anew'))).toBe(true)
+  expect(stay.reasons.some(r => r.startsWith('switching to Sonnet 5.6 would write the warm context anew'))).toBe(true)
   // A cold cache has nothing to lose: the cheaper model is taken.
-  expect(recommend(input({ contextTokens: 600_000, isWarm: false })).model).toBe('claude-sonnet-5-5')
+  expect(recommend(input({ contextTokens: 600_000, isWarm: false })).model).toBe('claude-sonnet-5-6')
   // Only allowed models are ever named; with none allowed the model stays and says why.
   const hard = input({ task: classify('migrate all handlers in src/a.ts, src/b.ts and src/c.ts and implement tests'), model: 'claude-sonnet-5-5' })
   expect(recommend(hard).model).toBe('claude-fable-5-2')
-  expect(recommend({ ...hard, allowed: allowlist('haiku sonnet opus') }).model).toBe('claude-opus-5-5')
+  expect(recommend({ ...hard, allowed: allowlist('haiku sonnet opus') }).model).toBe('claude-opus-5-6')
   const none = recommend({ ...hard, allowed: [] })
   expect([none.model, none.reasons.some(r => r.startsWith('no model is allowed for routing'))]).toEqual(['claude-sonnet-5-5', true])
-  expect(routeLines(down, 'claude-opus-5-5')[0]).toBe('Suggested: **Sonnet 5.5** at medium effort, instead of Opus 5.5.')
+  expect(routeLines(down, 'claude-opus-5-5')[0]).toBe('Suggested: **Sonnet 5.6** at medium effort, instead of Opus 5.5.')
 })
 
 test('limits, weights, bounds, a project profile and your own ratings all move the pick (04.02, 04.04–04.07, 04.18, 04.26)', async () => {
   const plan = input({ task: classify('design the architecture for the sync service'), model: 'claude-sonnet-5-5' })
-  expect(recommend(plan).model).toBe('claude-opus-5-5')
+  expect(recommend(plan).model).toBe('claude-opus-5-6')
   // Near the limit, or with cost weighed above the rest, it stays one tier lower.
   expect(recommend({ ...plan, limitPercent: 92 }).model).toBe('claude-sonnet-5-5')
   expect(recommend({ ...plan, weights: weights('cost=5') }).model).toBe('claude-sonnet-5-5')
@@ -101,10 +101,10 @@ test('limits, weights, bounds, a project profile and your own ratings all move t
   expect([fixed.model, fixed.effort]).toEqual(['claude-haiku-5-5', 'low'])
   // Five rated edits on Sonnet, three of them bad: Sonnet is stepped over for edits.
   const rated = [1, 2, 3, 4, 5].map(i =>
-    decision({ rating: i <= 3 ? 'bad' : 'good', outcome: { usd: 1, steps: 2, ms: 1000, model: 'claude-sonnet-5-5', input: 0, output: 0, read: 0, write: 0 } }),
+    decision({ rating: i <= 3 ? 'bad' : 'good', outcome: { usd: 1, steps: 2, ms: 1000, model: 'claude-sonnet-5-6', input: 0, output: 0, read: 0, write: 0 } }),
   )
   const learned = recommend(input({ decisions: rated }))
-  expect([learned.model, learned.reasons.includes('your own ratings count against Sonnet 5.5 for edit tasks')]).toEqual(['claude-opus-5-5', true])
+  expect([learned.model, learned.reasons.includes('your own ratings count against Sonnet 5.6 for edit tasks')]).toEqual(['claude-opus-5-5', true])
 })
 
 test('after signs of failure it advises and switches nothing (04.10–04.12)', async () => {
@@ -115,7 +115,7 @@ test('after signs of failure it advises and switches nothing (04.10–04.12)', a
   ])
   expect(signals).toEqual(['the prompt says the last answer did not work', 'the last turn took 30 requests', 'you rated 2 of the last 3 turns as bad'])
   const lines = escalationLines(signals, 'claude-sonnet-5-5', 'medium', allowlist('sonnet opus'))
-  expect(lines[1]).toBe('You could switch to Opus 5.5: about 2.0× the price per token, and the context is written anew once.')
+  expect(lines[1]).toBe('You could switch to Opus 5.6: about 2.0× the price per token, and the context is written anew once.')
   expect(lines[2]).toBe('Or raise the effort to high: more thinking per request, more output tokens.')
   expect(lines[lines.length - 1]).toBe('This is advice. Nothing is switched after a failure, in any mode.')
   expect(escalationLines(signals, 'claude-opus-5-5', 'max', allowlist('opus'))[1]?.startsWith('You are already on the strongest allowed model and effort')).toBe(true)

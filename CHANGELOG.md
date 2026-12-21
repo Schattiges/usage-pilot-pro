@@ -4,8 +4,16 @@
 
 ### Added
 
+- Claude Opus 5.6 and Claude Sonnet 5.6: their names, list prices, and their place in routing, `switch` and what-if, in Lite, Pro and both Codex plugins.
+- Models released after this version. A Claude model without a price here is shown by its name (`claude-opus-6-1` is Opus 6.1) and counted at the prices of the current model of its family. That this is a guess is said once per session, in `/usage-pro freshness` and in the Codex tools; **Custom prices** sets the real one. Once such a model was used on this computer, routing takes it for its family's word (`opus`).
+- **Routing: allowed models**, **Routing: model for subagents** and a project's profile take a whole id such as `claude-opus-5-5`, to hold to that version.
 - Usage Pilot Lite and Pro for Codex: the plugins `usage-pilot-lite-codex` and `usage-pilot-pro-codex` in a Codex marketplace (`.agents/plugins/marketplace.json`), installed with `codex plugin marketplace add Schattiges/usage-pilot-pro`. Each is a local MCP server without dependencies and a skill. Lite answers `usage_summary` (Claude Code today, week, month and all time; Codex's own tokens and its last reported limits); Pro adds `usage_breakdown`, `provider_usage` and `export_usage`. The server reuses `hooks/fmt.ts`, `pricing.ts`, `scan.ts`, `providers.ts` and `provider-files.ts`, turned into JavaScript by `scripts/make-plugins.mjs`, so the figures match the Claude plugins. It only reads and makes no network request. The same server runs in other MCP clients (Gemini CLI, Cursor, VS Code).
 - `scripts/check-mcp.mjs` starts both servers as Codex does against made-up homes and checks each edition's tools; CI runs it.
+
+### Fixed
+
+- Opus 5.6 was taken for Opus 5 (a quarter too dear, cache reads 2.5 times) and Sonnet 5.6 for Sonnet 5 (cache reads twice too dear). Usage already counted that way is set right when it is read; costs under a price of your own stay.
+- A project's profile that names a family (`model=opus`) no longer moves a chat from one version of it to another, which wrote the cache anew.
 
 ### Known gaps
 

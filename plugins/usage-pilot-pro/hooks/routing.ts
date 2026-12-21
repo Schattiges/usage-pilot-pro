@@ -6,7 +6,7 @@
 
 import type { TurnCost } from '../types'
 import { dur, usd } from './fmt'
-import { contextCost, EFFORTS, modelLabel, priceOf } from './pricing'
+import { contextCost, CURRENT, EFFORTS, FAMILIES, familyOf, isModelId, modelLabel, newestOf, priceOf } from './pricing'
 
 export type TaskClass = 'chat' | 'question' | 'edit' | 'debug' | 'build' | 'plan' | 'review' | 'research'
 
@@ -62,14 +62,21 @@ export function classify(prompt: string, attachments = 0): Task {
 
 // ------------------------------------------------------------ models
 
-/** The models a route may name, weakest first. */
-export const LADDER = ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'claude-fable-5-2'] as const
+/** The newest model of each family that this version knows, weakest first. */
+export const LADDER: readonly string[] = FAMILIES.map(f => CURRENT[f])
 
-/** The model a word names: a whole id or a family (haiku, sonnet, opus, fable), never a fragment such as "claude" or "5". */
-export function ladderFor(word: string): (typeof LADDER)[number] | undefined {
+/** The same with what this computer has used: a model released after this version takes its family's place once it was seen. */
+export const ladder = (): string[] => FAMILIES.map(newestOf)
+
+/**
+ * The model a word names: a family (haiku, sonnet, opus, fable) is its newest model, a whole id
+ * (claude-opus-5-5) that very one. Never a fragment such as "claude" or "5".
+ */
+export function ladderFor(word: string): string | undefined {
   const w = word.trim().toLowerCase()
+  const family = FAMILIES.find(f => f === w)
 
-  return LADDER.find(id => id === w || id.split('-')[1] === w)
+  return family ? newestOf(family) : isModelId(w) ? w : undefined
 }
 
 export function tierOf(model: string): number {
@@ -80,9 +87,9 @@ export function tierOf(model: string): number {
 
 /** The models a person allowed, from a setting like "sonnet, opus". Empty allows none: routing then only advises to stay. */
 export function allowlist(text: string): string[] {
-  const words = text.toLowerCase().split(/[,;\s]+/).filter(Boolean)
+  const ids = text.split(/[,;\s]+/).flatMap(w => ladderFor(w) ?? [])
 
-  return LADDER.filter(id => words.some(w => ladderFor(w) === id))
+  return [...new Set(ids)].sort((a, b) => tierOf(a) - tierOf(b))
 }
 
 export type Weights = { quality: number; cost: number; speed: number }
@@ -241,8 +248,12 @@ export function recommend(x: RouteInput): Route {
 
   let pick = x.model
   const fixed = x.profile?.model ? ladderFor(x.profile.model) : undefined
-  if (fixed && candidates.includes(fixed)) {
-    pick = fixed
+  // The allowed model of the profile's family, where the two name different versions of it.
+  const held = fixed && (candidates.find(id => id === fixed) ?? candidates.find(id => familyOf(id) === familyOf(fixed)))
+  if (fixed && held) {
+    // A profile that names a family is met by any version of it: the chat's own stays, and its cache with it.
+    const isMet = !isModelId(x.profile?.model ?? '') && familyOf(x.model) === familyOf(fixed)
+    pick = isMet ? x.model : held
     reasons.push(`this project's profile fixes the model to ${modelLabel(pick)}`)
   } else if (x.profile?.model) {
     // A profile outranks the rules, never the list of models routing may use.

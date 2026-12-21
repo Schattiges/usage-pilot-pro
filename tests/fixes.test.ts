@@ -46,7 +46,7 @@ test('range=0d is refused, not taken as an empty day tomorrow', () => {
 
 test('routing names models by whole family, so "claude" or "5" allows nothing', () => {
   expect(allowlist('claude, 5')).toEqual([])
-  expect(allowlist('sonnet, opus')).toEqual(['claude-sonnet-5-5', 'claude-opus-5-5'])
+  expect(allowlist('sonnet, opus')).toEqual(['claude-sonnet-5-6', 'claude-opus-5-6'])
   expect(ladderFor('Haiku')).toBe('claude-haiku-5-5')
   expect(parseProfile('model=claude').errors).toEqual(['model=claude'])
   expect(parseProfile('model=opus').profile.model).toBe('opus')

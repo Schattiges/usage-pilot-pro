@@ -11,7 +11,7 @@ import { closeSync, openSync, readSync, readdirSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { createInterface } from 'node:readline'
 import { dayKey, tok, usd } from './lib/fmt.mjs'
-import { modelLabel, parseCustomRates, ratesFor, setCustomRates } from './lib/pricing.mjs'
+import { guessNote, modelLabel, parseCustomRates, ratesFor, setCustomRates } from './lib/pricing.mjs'
 import { exportReport, scanProviderFiles } from './lib/provider-files.mjs'
 import { providerLines, providerName } from './lib/providers.mjs'
 import { asCache, readTranscript, summarize } from './lib/scan.mjs'
@@ -118,6 +118,13 @@ async function claudeHistory(now) {
   return { history: summarize(next, now, [], found.length), root, files: found.length }
 }
 
+/** Named where a figure holds a model this version has no price for. In this server prices are set in its environment. */
+function guessLines() {
+  const note = guessNote(new Set(Object.values(claudeCache.files).flatMap(f => f.models)))
+
+  return note ? [note.replace('in "Custom prices"', 'in USAGE_PILOT_PRICES in this MCP server\'s environment')] : []
+}
+
 // ------------------------------------------------------------ other providers
 
 const held = { codex: { v: 1, files: {} }, gemini: { v: 1, files: {} } }
@@ -160,6 +167,7 @@ function claudeLines(h, files) {
   ]
   const models = h.models.filter(m => m.req > 0).slice(0, EDITION === 'pro' ? 8 : 3)
   if (models.length > 0) lines.push(`Models: ${models.map(m => `${m.label} ${usd(m.usd)}`).join(' · ')}`)
+  lines.push(...guessLines())
 
   return lines
 }
@@ -257,7 +265,7 @@ async function runTool(name, args) {
     let rows = pick(history)
     if (by === 'model') rows = rows.map(r => ({ ...r, label: modelLabel(r.key) || r.label }))
 
-    return [`Claude Code by ${by} (${files} transcripts, at API list prices)`, '', ...tableLines(rows, limit)].join('\n')
+    return [`Claude Code by ${by} (${files} transcripts, at API list prices)`, '', ...tableLines(rows, limit), ...guessLines().flatMap(line => ['', line])].join('\n')
   }
   if (name === 'provider_usage') {
     const which = args?.provider === 'codex' || args?.provider === 'gemini' ? [args.provider] : ['codex', 'gemini']

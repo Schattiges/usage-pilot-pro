@@ -3,7 +3,7 @@
 | Topic | Search first | Main regression tests |
 | --- | --- | --- |
 | Host event, command, or tool registration | `hooks/hooks.json` → `hooks/register.tsx`. Search the literal `on('...')` event or command name. | `tests/devices.test.tsx`, `tests/usage-pilot.test.tsx` |
-| Cost, tariff, and model estimate | `hooks/pricing.ts` → `ratesFor`, `costOf`, `contextCost`, `estimateTurn`. Search `cacheSavings` in `hooks/brain.ts`. | `tests/usage-pilot.test.tsx`, `tests/scan.test.ts` |
+| Cost, tariff, and model estimate | `hooks/pricing.ts` → `ratesFor`, `costOf`, `contextCost`, `estimateTurn`. Search `cacheSavings` in `hooks/brain.ts`. | `tests/models.test.ts`, `tests/usage-pilot.test.tsx`, `tests/scan.test.ts` |
 | Transcript indexing and durable usage | `hooks/scan.ts` → `readTranscript`, `fitCache`, `summarize`, `windowStarts`. Search `saveLedger` in `hooks/register.tsx`. | `tests/scan.test.ts`, ledger tests in `tests/devices.test.tsx` |
 | Cache evidence, limits, and pings | `hooks/register.tsx` → `withUsage`, `keepWarm`, `lastRefreshAt`, `turn.step`. `hooks/brain.ts` → `cacheState`, `projectAtReset`. | `tests/usage-pilot.test.tsx`, `tests/devices.test.tsx` |
 | Sync transport, device identity, and credentials | `hooks/sync.ts` → `identify`, `nextDoc`, `asDoc`, `syncOnce`. Search `LINK_KEY` and `placeTarget` in `hooks/register.tsx`. | `tests/sync.test.ts`, `tests/devices.test.tsx` |
@@ -14,7 +14,7 @@
 | Store writes shared by sessions | Search `versioned`, `setIfVersion`, `change` in `hooks/register.tsx`. Roll-up in `hooks/scan.ts` → `coarsen`, `fitCache`. | Ledger and stop cases in `tests/devices.test.tsx`, `tests/import.test.ts` |
 | Keep-warm policy and cache reports | `hooks/warm.ts` → `decideWarm`, `returnChance`. `hooks/cachepro.ts` → `reuseOf`, `timelineLines`, `healthLines`. Search `keepWarm` and `hostCache` in `hooks/register.tsx`. | `tests/warm.test.ts`, `tests/cachepro.test.ts` |
 | Money: plan value, budgets, pace, prices | `hooks/money.ts` → `roiLines`, `monthBudget`, `resetLines`, `untrackedLines`. Custom and dated prices in `hooks/pricing.ts` → `parseCustomRates`, `ratesFor`. | `tests/money.test.ts`, `tests/cachepro.test.ts` |
-| Routing (Pro, off by default) | `hooks/routing.ts` → `classify`, `recommend`, `allowlist`, `boundEffort`. Search `turnRoute`, `isRouteHeld`, `refused` in `hooks/register.tsx`. | `tests/routing.test.ts`, routing cases in `tests/devices.test.tsx` |
+| Routing (Pro, off by default) | `hooks/routing.ts` → `classify`, `recommend`, `allowlist`, `boundEffort`. Search `turnRoute`, `isRouteHeld`, `refused` in `hooks/register.tsx`. | `tests/routing.test.ts`, `tests/models.test.ts`, routing cases in `tests/devices.test.tsx` |
 | Context, handoff check, redaction, preflight correction | `hooks/context.ts` → `redactSecrets`, `handoffQuality`, `ways`, `growth`, `calibrate`, `promptDiff`. Search `startHandoff`, `preflight-cal` in `hooks/register.tsx`. | `tests/context.test.ts` |
 | Requests, tools, subagents, ranges, exports | `hooks/analytics.ts` → `parseFilter`, `sumRange`, `toolLines`, `agentLines`, `exportText`. Search `isTracking`, `on('tool.call'`, `on('agent.spawn'`, `reqlog` in `hooks/register.tsx`. | `tests/analytics.test.ts` |
 | Encryption | `hooks/crypt.ts` → `seal`, `open`, `pbkdf2`, `asEnvelope`, `keyRing`. Used by `syncOnce` (`SyncMore`) in `hooks/sync.ts` and by `sealAs` in `hooks/register.tsx`. | `tests/crypt.test.ts` (reference values from Node), encryption cases in `tests/sync.test.ts` |

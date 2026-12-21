@@ -68,7 +68,7 @@ test('what-if reprices the same tokens and never changes what was counted (03.12
   expect(reprice(b, 'claude-haiku-5-5') < reprice(b, 'claude-sonnet-5-5')).toBe(true)
   const lines = whatIfLines(b, 'this month')
   expect(lines[0]).toBe('This month cost $9.00 as counted. The same tokens:')
-  expect(lines.find(l => l.startsWith('all at Opus 5.5 rates'))).toBe('all at Opus 5.5 rates: $9.00 (the same)')
+  expect(lines.find(l => l.startsWith('all at Opus 5.6 rates'))).toBe('all at Opus 5.6 rates: $9.00 (the same)')
   expect(lines.find(l => l.startsWith('without the prompt cache'))).toBe('without the prompt cache: about $28.0 (+211%); the cache saved $19.0.')
   expect(b.usd).toBe(9)
   expect(whatIfLines(bucket(), 'today')).toEqual(['No usage today to reprice.'])

@@ -177,11 +177,12 @@ import type { WindowRatio } from './money'
 import { explain, featureLines, GLOSSARY, HELP, networkLines } from './help'
 import { CATEGORIES, isQuiet, noticeLines, quietHours } from './notices'
 import type { Notice } from './notices'
-import { contextCost, costOf, EFFORTS, estimateTurn, modelLabel, parseCustomRates, ratesFor, savedBy, setCustomRates, withWrites } from './pricing'
+import { contextCost, costOf, CURRENT, EFFORTS, estimateTurn, forgetModels, guessNote, modelLabel, noteModel, parseCustomRates, ratesFor, savedBy, setCustomRates, withWrites } from './pricing'
 import { causeText, diagnosticsReport, missCause, overheadLines, paceLines, PROFILE_FIELDS, profileDiff, profileSettings, readProfile, redact } from './pro'
 import type { Profile } from './pro'
 import {
   asCache,
+  asLedger,
   carryOver,
   coarsen,
   countedTo,
@@ -224,6 +225,8 @@ import {
   escalationLines,
   failureSignals,
   historyLines,
+  ladder,
+  ladderFor,
   parallelLines,
   parseProfile,
   perfLines,
@@ -559,11 +562,11 @@ export const register: Register = (on, options) => {
     currency: asCurrency(options.currency, options.currencyRate),
     projectBudgets: projectBudgets(String(options.projectBudgets ?? '')),
     autopilot: (['shadow', 'advise', 'apply'].find(x => x === options.autopilot) ?? 'off') as 'off' | 'shadow' | 'advise' | 'apply',
-    routeModels: allowlist(String(options.routeModels ?? 'haiku, sonnet, opus, fable')),
+    routeModels: String(options.routeModels ?? 'haiku, sonnet, opus, fable'),
     routeWeights: weights(String(options.routeWeights ?? '')),
     effortMin: String(options.effortMin ?? ''),
     effortMax: String(options.effortMax ?? ''),
-    subagentModel: allowlist(String(options.subagentModel ?? ''))[0] ?? '',
+    subagentModel: String(options.subagentModel ?? ''),
     routeLearning: options.routeLearning !== false,
     contextBudgetTokens: Math.max(0, Math.round(Number(options.contextBudgetTokens ?? 0)) || 0),
     // How many requests are kept across chats for the explorer: 0 keeps them for the running chat only.
@@ -598,7 +601,10 @@ export const register: Register = (on, options) => {
   const claudePlan = opt.plans.plans.find(p => p.provider === 'claude')
   const claudePrice = (t: number): number => (claudePlan ? priceAt(claudePlan, t).price : opt.subscriptionUsd)
   const claudeNote = (t: number): string => (claudePlan && priceAt(claudePlan, t).until !== undefined ? `Plan: ${planLine(claudePlan, t)}` : '')
-  const helperModelId = opt.helperModel === 'haiku' ? 'claude-haiku-5-5' : opt.helperModel
+  // Read anew each time: a family's newest model can change while the session runs.
+  const helperModelId = () => ladderFor(opt.helperModel) ?? opt.helperModel
+  const routeModels = () => allowlist(opt.routeModels)
+  const subagentModel = () => allowlist(opt.subagentModel)[0] ?? ''
   const prefsSnap = JSON.stringify({ k: opt.keepWarm, p: opt.preflight, b: opt.showBand, e: opt.edition })
 
   let act: Actions | undefined
@@ -616,6 +622,7 @@ export const register: Register = (on, options) => {
   // The person's own prices, where set: what does not parse prices nothing, and is named once at the start.
   const custom = parseCustomRates(String(options.customPrices ?? ''))
   setCustomRates(custom.revisions)
+  forgetModels()
   noticeCfg.muted = new Set(String(options.muteNotices ?? '').toLowerCase().split(/[,;\s]+/).filter(Boolean))
   noticeCfg.quiet = quietHours(String(options.quietHours ?? ''))
   noticeCfg.isDesktop = options.desktopNotices === true
@@ -716,6 +723,13 @@ export const register: Register = (on, options) => {
   let isBudgetTold = false
   let personModel = ''
   const refused = new Set<string>()
+  /** The models used on this computer, by id, and those whose guessed price was said in this session. */
+  const usedModels = new Set<string>()
+  const guessTold = new Set<string>()
+  const noteUsed = (model: string): void => {
+    usedModels.add(model)
+    noteModel(model)
+  }
   /** Requests of the running turn, subagents included, and whether it was called out already. */
   let turnRequests = 0
   let isRunawayTold = false
@@ -853,6 +867,7 @@ export const register: Register = (on, options) => {
     turnRoute = undefined
     personModel = ''
     refused.clear()
+    guessTold.clear()
     compactions.length = 0
     coolingAlertedFor = 0
     if (custom.errors.length > 0) say($, 'info', `Custom prices: ${custom.errors.join('; ')}. The built-in price is used for those.`, 'warning')
@@ -892,8 +907,7 @@ export const register: Register = (on, options) => {
     const gist: GistState = { docs: [] }
     const surface = await $.session.surface()
     // This mod's own log of every request it saw: the history where no transcripts exist (Cowork).
-    const storedLedger = (await $.store.get(LEDGER_KEY)) as { models?: string[]; rows?: number[][] } | undefined
-    let ledger: Rows = { models: storedLedger?.models ?? [], rows: storedLedger?.rows ?? [] }
+    let ledger: Rows = asLedger(await $.store.get(LEDGER_KEY))
     /** What this session added to the log since it last saved it. */
     let unsaved: Rows = { models: [], rows: [] }
     const attachments = new Map<number, readonly PromptSubmitAttachment[]>()
@@ -1521,12 +1535,13 @@ export const register: Register = (on, options) => {
         const isLedger = Object.keys(cache.files).length === 0
         // Another session may have added to the log since this one read it.
         if (isLedger && !isLedgerDirty) {
-          const there = (await $.store.get(LEDGER_KEY)) as { models?: string[]; rows?: number[][] } | undefined
-          if (there?.models && there.rows) ledger = { models: there.models, rows: there.rows }
+          const there = asLedger(await $.store.get(LEDGER_KEY))
+          if (there.rows.length > 0) ledger = there
         }
         // Where the log is the history, the log an import brought is part of it.
         const logged = merger({ models: [...ledger.models], rows: ledger.rows.map(r => [...r]) })
         if (isLedger && layer) logged.add(layer.ledger)
+        for (const agg of [...Object.values(cache.files), ledger]) agg.models.forEach(noteUsed)
         const own: FileAgg = {
           size: 0,
           mtimeMs: 0,
@@ -1712,7 +1727,8 @@ export const register: Register = (on, options) => {
         // Other sessions write the same log (Cowork runs several at once): add to what is there
         // now, and write only if nobody wrote in between. Old hours are rolled up, never dropped.
         const all = await change<Rows>(LEDGER_KEY, there => {
-          const sum = merger({ models: [...(there?.models ?? [])], rows: (there?.rows ?? []).map(r => [...r]) })
+          const held = asLedger(there)
+          const sum = merger({ models: [...held.models], rows: held.rows.map(r => [...r]) })
           sum.add(mine)
 
           return coarsen(sum.rows, t)
@@ -1867,7 +1883,7 @@ export const register: Register = (on, options) => {
         effort: 'low',
         timeoutMs: 60_000,
       })
-      const helperUsd = costOf(r.usage, helperModelId)
+      const helperUsd = costOf(r.usage, helperModelId())
       await update($, liveAtom, x => ({
         ...x,
         ownUsd: x.ownUsd + helperUsd,
@@ -1886,7 +1902,7 @@ export const register: Register = (on, options) => {
         steps: a.steps ?? 3,
         output: a.outputTokens ?? 1_500,
         isCold: !cache.isWarm,
-        model: l.model || 'claude-opus-5-5',
+        model: l.model || CURRENT.opus,
       }
       const cal = calibrate(asCalibration(await $.store.get('preflight-cal')))
       const better = a.improved && a.improved !== text.trim() ? a.improved : undefined
@@ -1919,7 +1935,7 @@ export const register: Register = (on, options) => {
         // The helper reads the prompt and the end of the conversation, and answers in about a page.
         const askUsd = costOf(
           { input_tokens: Math.ceil(text.length / 4) + 4_000, output_tokens: 1_200, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
-          helperModelId,
+          helperModelId(),
         )
         await update($, preflightAtom, () => ({ id, text, status: 'confirm' as const, askUsd, chosenEffort: 'keep' }))
         await $.ui.open({ id: PREFLIGHT, title: 'Preflight' })
@@ -2016,7 +2032,7 @@ export const register: Register = (on, options) => {
           maxTokens: 3_000,
           timeoutMs: 120_000,
         })
-        cost += costOf(c.usage, helperModelId)
+        cost += costOf(c.usage, helperModelId())
         text = c.isAnswered ? c.text.trim() : ''
         if (!text) {
           // What the two tries cost is counted although nothing came of them.
@@ -3328,9 +3344,9 @@ export const register: Register = (on, options) => {
       const routed = EFFORTS.find(x => x === turnRoute?.effort)
       // An effort the person picked in the preflight pane, or auto effort said it would use, stands.
       if (routed && !level && typeof e.effort === 'string') input = { ...input, effort: routed }
-    } else if (isProNow && opt.subagentModel && opt.autopilot === 'apply' && !isRouteHeld && !refused.has(opt.subagentModel) && !isSafe && !(await read($, prefsAtom)).isStopped) {
+    } else if (isProNow && subagentModel() && opt.autopilot === 'apply' && !isRouteHeld && !refused.has(subagentModel()) && !isSafe && !(await read($, prefsAtom)).isStopped) {
       // Subagents go to the model the person named for them, and only in the mode that may change requests.
-      input = { ...input, model: opt.subagentModel }
+      input = { ...input, model: subagentModel() }
     }
     let result
     try {
@@ -3348,6 +3364,12 @@ export const register: Register = (on, options) => {
     if (isMain) compacted = undefined
     if (!result.usage) return result
     const usage = withWrites(result.usage)
+    noteUsed(usage.model)
+    const guess = guessTold.has(usage.model) ? undefined : guessNote([usage.model])
+    if (guess) {
+      guessTold.add(usage.model)
+      say($, 'info', guess)
+    }
     act?.ledgerAdd(usage, started)
     if (isTracking()) {
       const seen: Req = {
@@ -3613,7 +3635,7 @@ export const register: Register = (on, options) => {
       const route = recommend({
         task,
         model: from,
-        allowed: opt.routeModels.filter(id => !refused.has(id)),
+        allowed: routeModels().filter(id => !refused.has(id)),
         effortMin: opt.effortMin,
         effortMax: opt.effortMax,
         contextTokens: l.contextTokens ?? 0,
@@ -3925,7 +3947,6 @@ export const register: Register = (on, options) => {
     ]
   })
 
-  const ROUTES = ['claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'] as const
   const isWarmNow = (f: Facts) => cacheState(f.live, f.t).isWarm
   const readingAge = (f: Facts) => {
     const newest = f.live.samples.reduce((at, sample) => Math.max(at, sample.t), 0)
@@ -3939,7 +3960,7 @@ export const register: Register = (on, options) => {
     ...confidenceLines(f.live),
   ])
   topic('timeline', 'what happened to the cache in this chat, on one time axis', f => timelineLines(f.live, f.t))
-  topic('switch', 'what changing the model now would cost, with the cache counted', f => switchLines(f.live, isWarmNow(f), ROUTES))
+  topic('switch', 'what changing the model now would cost, with the cache counted', f => switchLines(f.live, isWarmNow(f), ladder().reverse()))
   topic('resets', 'when each limit resets and how much room is left', f => resetLines(f.live.rateLimits, f.t, opt.reservePercent, readingAge(f)))
   topic('untracked', 'whether the account counted usage that was not seen here', f => untrackedLines(f.ratios, f.live.rateLimits, f.hist?.windows ?? {}))
   topic('budgets', 'project budgets this month', f => (f.ownHist ? projectBudgetLines(f.ownHist, opt.projectBudgets) : NO_HISTORY))
@@ -3969,7 +3990,7 @@ export const register: Register = (on, options) => {
     recommend({
       task: classify(prompt),
       model: personModel || f.live.model,
-      allowed: opt.routeModels.filter(id => !refused.has(id)),
+      allowed: routeModels().filter(id => !refused.has(id)),
       effortMin: opt.effortMin,
       effortMax: opt.effortMax,
       contextTokens: f.live.contextTokens ?? 0,
@@ -3987,12 +4008,12 @@ export const register: Register = (on, options) => {
     if (word === 'history') return historyLines(f.decisions, clock)
     if (word === 'perf') return perfLines(f.decisions)
     if (word === 'savings') return savingsLines(f.decisions)
-    if (word === 'escalate') return escalationLines(lastSignals, personModel || f.live.model, f.live.effort, opt.routeModels, opt.effortMax)
+    if (word === 'escalate') return escalationLines(lastSignals, personModel || f.live.model, f.live.effort, routeModels(), opt.effortMax)
 
     return [
       `Routing is ${f.prefs.isStopped ? 'held by /usage-stop' : isRouteHeld ? 'held for this chat' : MODES[opt.autopilot]}.`,
-      `Allowed models: ${opt.routeModels.length > 0 ? opt.routeModels.map(modelLabel).join(', ') : 'none'}${refused.size > 0 ? ` (not usable here: ${[...refused].map(modelLabel).join(', ')})` : ''}. Effort between ${boundEffort('low', opt.effortMin, opt.effortMax)} and ${boundEffort('max', opt.effortMin, opt.effortMax)}.`,
-      `Weights: quality ${opt.routeWeights.quality}, cost ${opt.routeWeights.cost}, speed ${opt.routeWeights.speed}. Learning from your own results: ${opt.routeLearning ? 'on, local' : 'off'}. Subagents: ${opt.subagentModel ? `${modelLabel(opt.subagentModel)} in apply mode` : 'left as they are'}.`,
+      `Allowed models: ${routeModels().length > 0 ? routeModels().map(modelLabel).join(', ') : 'none'}${refused.size > 0 ? ` (not usable here: ${[...refused].map(modelLabel).join(', ')})` : ''}. Effort between ${boundEffort('low', opt.effortMin, opt.effortMax)} and ${boundEffort('max', opt.effortMin, opt.effortMax)}.`,
+      `Weights: quality ${opt.routeWeights.quality}, cost ${opt.routeWeights.cost}, speed ${opt.routeWeights.speed}. Learning from your own results: ${opt.routeLearning ? 'on, local' : 'off'}. Subagents: ${subagentModel() ? `${modelLabel(subagentModel())} in apply mode` : 'left as they are'}.`,
       `Recorded decisions: ${f.decisions.length}. /usage-pro routing why | history | perf | savings | escalate | hold | resume | reset`,
       'It classifies with rules on this computer and asks no model. After a failure it only advises: nothing is escalated by itself.',
     ]
@@ -4199,7 +4220,7 @@ export const register: Register = (on, options) => {
         { name: 'Other devices', at: f.fleet.target === 'off' ? 0 : f.fleet.syncedAt, kind: 'reported', note: f.fleet.target === 'off' ? 'sync is off' : 'as each device last published', staleAfterMs: HOUR },
         { name: 'Cache timer', at: f.live.lastRefreshAt, kind: f.live.refreshSource === 'host' ? 'reported' : 'inferred', note: f.live.refreshSource === 'host' ? "the app's own clock" : 'from the last request that read or wrote the cache', staleAfterMs: f.live.ttlMs },
         { name: 'Context measurement', at: f.bloat?.at ?? 0, kind: 'estimated', note: f.bloat ? 'sizes estimated from text length' : 'press Measure in the Context tab', staleAfterMs: 20 * MINUTE },
-        { name: 'Prices', at: f.t, kind: 'estimated', note: `list prices from a table inside the plugin${custom.revisions.length > 0 ? `, with ${custom.revisions.length} of your own` : ''}: not looked up online`, staleAfterMs: Infinity },
+        { name: 'Prices', at: f.t, kind: 'estimated', note: `list prices from a table inside the plugin${custom.revisions.length > 0 ? `, with ${custom.revisions.length} of your own` : ''}: not looked up online${guessNote(usedModels) ? `. ${guessNote(usedModels)}` : ''}`, staleAfterMs: Infinity },
       ],
       f.t,
     )

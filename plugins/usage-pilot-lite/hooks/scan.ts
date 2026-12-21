@@ -5,7 +5,7 @@
 
 import type { Bucket, History, HistoryRow } from '../types'
 import { basename, dayKey, dayLabel, daysBefore, dirname, hash, monthKey, monthLabel, weekKey, windowHolds, windowMs } from './fmt'
-import { costOf, modelLabel, ratesFor } from './pricing'
+import { costOf, modelLabel, ratesFor, rightCost, wasMispriced } from './pricing'
 import type { Rates } from './pricing'
 
 /** Usage by hour and model: rows of [hour, model, req, in, out, read, write5m, write1h, usd x 1e6]. */
@@ -117,6 +117,25 @@ export function foldAll(cache: ScanCache): Rows {
   return all.rows
 }
 
+/** Stored rows with the costs set right that an earlier version counted at another model's price. `step` is what column 0 counts. */
+export function rightRows(models: readonly string[], rows: number[][], step = HOUR): number[][] {
+  if (!models.some(wasMispriced)) return rows
+
+  return rows.map(r => {
+    const cost = rightCost(models[r[1] ?? 0] ?? '', r, (r[0] ?? 0) * step)
+
+    return cost === r[8] ? r : [...r.slice(0, 8), cost, ...r.slice(9)]
+  })
+}
+
+/** The usage log as stored, in the shape and at the prices it should have. */
+export function asLedger(stored: unknown): Rows {
+  const held = stored as Partial<Rows> | undefined
+  const models = held?.models ?? []
+
+  return { models, rows: rightRows(models, held?.rows ?? []) }
+}
+
 /**
  * Rows that came from outside this session (a device file, an imported store),
  * kept only where they have the shape of usage: nine finite, non-negative
@@ -127,19 +146,18 @@ export function cleanRows(x: unknown): Rows | undefined {
   if (typeof r !== 'object' || r === null || !Array.isArray(r.models) || !Array.isArray(r.rows)) return undefined
   const models = r.models.map(m => String(m).slice(0, 80))
 
-  return {
-    models,
-    rows: r.rows
-      .filter(
-        (row): row is number[] =>
-          Array.isArray(row) &&
-          row.length >= COLUMNS &&
-          row.slice(0, COLUMNS).every(n => typeof n === 'number' && Number.isFinite(n) && n >= 0) &&
-          Number.isInteger(row[1]) &&
-          (row[1] as number) < Math.max(1, models.length),
-      )
-      .map(row => row.slice(0, COLUMNS)),
-  }
+  const rows = r.rows
+    .filter(
+      (row): row is number[] =>
+        Array.isArray(row) &&
+        row.length >= COLUMNS &&
+        row.slice(0, COLUMNS).every(n => typeof n === 'number' && Number.isFinite(n) && n >= 0) &&
+        Number.isInteger(row[1]) &&
+        (row[1] as number) < Math.max(1, models.length),
+    )
+    .map(row => row.slice(0, COLUMNS))
+
+  return { models, rows: rightRows(models, rows) }
 }
 
 /** The hour that stands for a whole local day (its noon), or for a whole month (noon on the 15th). */
@@ -450,7 +468,15 @@ export function asCache(stored: unknown): ScanCache {
   if ((c?.v !== 1 && c?.v !== 2) || !c.files) return { v: 2, files: {}, gone: {} }
   const gone = typeof c.gone === 'object' && c.gone !== null && !Array.isArray(c.gone) ? (c.gone as Record<string, number>) : {}
 
-  return { v: 2, files: c.files, gone }
+  const files = Object.fromEntries(
+    Object.entries(c.files).map(([path, agg]) => {
+      if (!agg.models?.some(wasMispriced)) return [path, agg]
+
+      return [path, { ...agg, rows: rightRows(agg.models, agg.rows), ...(agg.fine ? { fine: rightRows(agg.models, agg.fine, FINE) } : {}) }]
+    }),
+  )
+
+  return { v: 2, files, gone }
 }
 
 /** How many bytes of this transcript an archive already holds, where it was folded to save room. */
